@@ -1,0 +1,729 @@
+// Dashboard administrativo - Aplicación POS Asociación (APF C.E.B.G. de Finca 4)
+// Modo demo si config.js no tiene SUPABASE_URL; si no, usa Supabase (Auth, vistas y Realtime).
+
+const CFG = window.APP_CONFIG || {};
+const DEMO = !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("TU-PROYECTO");
+
+const state = { feed: [], arqueo: [], seguro: [], usuarios: [], precios: [], userId: null, sb: null, demoFull: [], demoCounter: 0 };
+
+// ---------- utilidades ----------
+const $ = (sel) => document.querySelector(sel);
+const money = (n) => "$" + Number(n || 0).toFixed(2);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const localDate = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const todayStr = () => localDate(new Date());
+const fechaHora = (iso) => new Date(iso).toLocaleString("es-PA", { dateStyle: "short", timeStyle: "short" });
+const show = (sel, on = true) => $(sel).classList.toggle("hidden", !on);
+
+function edadDe(fecha) {
+  if (!fecha) return "";
+  const d = new Date(fecha + "T00:00:00");
+  const n = new Date();
+  let e = n.getFullYear() - d.getFullYear();
+  if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) e--;
+  return e;
+}
+
+function setLive(on, texto) {
+  const p = $("#live-status");
+  p.textContent = texto ?? (on ? "En vivo" : "Sin conexión en vivo");
+  p.className = "pill " + (on ? "pill-on" : "pill-off");
+}
+
+// ---------- datos de demostración ----------
+const DEMO_CAJEROS = [{ id: "c1", nombre: "María Pérez" }, { id: "c2", nombre: "Luis Gómez" }];
+const DEMO_ACUDIENTES = ["Ana Rodríguez", "Carlos Vega", "Yesenia Mora", "Jorge Batista", "Dayana Ortiz", "Rigoberto Sánchez"];
+const DEMO_ESTUDIANTES = [
+  ["Kevin", "Vega", "Quinto A", "2013-03-15"],
+  ["Sofía", "Rodríguez", "Séptimo B", "2011-07-02"],
+  ["Mateo", "Mora", "Tercero C", "2016-01-20"],
+  ["Valeria", "Batista", "Octavo A", "2010-11-09"],
+  ["Daniel", "Ortiz", "Sexto B", "2012-05-30"],
+  ["Lucía", "Sánchez", "Primero A", "2019-09-12"],
+];
+
+function makeDemoTx(i, fecha) {
+  const cajero = DEMO_CAJEROS[i % 2];
+  const detalles = [{ rubro_nombre: "Asociación", monto: 5, estudiante: null }];
+  if (i % 3 === 0) detalles.push({ rubro_nombre: "Banda", monto: 1, estudiante: null });
+  if (i % 4 === 0) detalles.push({ rubro_nombre: "Folclore", monto: 1, estudiante: null });
+  if (i % 2 === 0) detalles.push({ rubro_nombre: "Basura", monto: 1, estudiante: null });
+  if (i % 5 !== 1) {
+    const n = 1 + (i % 2);
+    for (let k = 0; k < n; k++) {
+      const [nombres, apellidos, grado, nac] = DEMO_ESTUDIANTES[(i + k) % DEMO_ESTUDIANTES.length];
+      detalles.push({
+        rubro_nombre: "Seguro de vida",
+        monto: 4.5,
+        estudiante: { nombres, apellidos, cedula: `8-${700 + ((i + k) % 6)}-${1000 + i}`, grado, fecha_nacimiento: nac },
+      });
+    }
+  }
+  const total = detalles.reduce((s, d) => s + d.monto, 0);
+  return { id: "demo-" + i, fecha_hora: fecha, total, cajero_id: cajero.id, cajero: cajero.nombre, acudiente: DEMO_ACUDIENTES[i % DEMO_ACUDIENTES.length], detalles };
+}
+
+// Replica en el cliente lo que hacen v_arqueo_caja y v_reporte_seguro.
+function derivar(full) {
+  const arq = new Map();
+  const seguro = [];
+  for (const t of full) {
+    const fecha = localDate(t.fecha_hora);
+    for (const d of t.detalles) {
+      const key = `${t.cajero_id}|${fecha}|${d.rubro_nombre}`;
+      const r = arq.get(key) || { cajero_id: t.cajero_id, cajero: t.cajero, fecha, rubro_nombre: d.rubro_nombre, total_rubro: 0, cantidad: 0 };
+      r.total_rubro += d.monto;
+      r.cantidad += 1;
+      arq.set(key, r);
+      if (d.estudiante && d.rubro_nombre === "Seguro de vida") {
+        seguro.push({
+          nombres: d.estudiante.nombres,
+          apellidos: d.estudiante.apellidos,
+          cedula: d.estudiante.cedula,
+          grado: d.estudiante.grado,
+          edad: edadDe(d.estudiante.fecha_nacimiento),
+          fecha_hora: t.fecha_hora,
+          monto: d.monto,
+        });
+      }
+    }
+  }
+  return { arqueo: [...arq.values()], seguro };
+}
+
+function aplicarDemo() {
+  const full = [...state.demoFull].sort((a, b) => b.fecha_hora.localeCompare(a.fecha_hora));
+  state.feed = full.map((t) => ({
+    id: t.id,
+    fecha_hora: t.fecha_hora,
+    total: t.total,
+    cajero: t.cajero,
+    cajero_id: t.cajero_id,
+    acudiente: t.acudiente,
+    cedula: "",
+    detalles: t.detalles.map((d) => ({
+      rubro_nombre: d.rubro_nombre,
+      monto: d.monto,
+      estudiante: d.estudiante ? `${d.estudiante.nombres} ${d.estudiante.apellidos}` : null,
+    })),
+  }));
+  const d = derivar(full);
+  state.arqueo = d.arqueo;
+  state.seguro = d.seguro;
+}
+
+function iniciarDemo() {
+  show("#demo-banner", true);
+  show("#app", true);
+  const ahora = Date.now();
+  for (let i = 0; i < 24; i++) state.demoFull.push(makeDemoTx(i, new Date(ahora - i * 23 * 60000).toISOString()));
+  state.demoCounter = 24;
+  aplicarDemo();
+  renderAll();
+  setLive(true, "Demo (simulado)");
+  // Simula un cobro nuevo cada 25 s para mostrar el efecto de tiempo real.
+  setInterval(() => {
+    state.demoFull.unshift(makeDemoTx(state.demoCounter++, new Date().toISOString()));
+    aplicarDemo();
+    renderAll(true);
+  }, 25000);
+}
+
+// ---------- datos reales (Supabase) ----------
+async function cargarReal() {
+  const sb = state.sb;
+  const [tx, ar, se] = await Promise.all([
+    sb.from("transacciones")
+      .select("id,fecha_hora,total,cajero_id,acudiente_id,anulada,motivo_anulacion,usuarios!cajero_id(nombre),acudientes(cedula,nombres,apellidos),detalles_transaccion(rubro_nombre,monto,estudiantes(nombres,apellidos))")
+      .order("fecha_hora", { ascending: false })
+      .limit(300),
+    sb.from("v_arqueo_caja").select("*"),
+    sb.from("v_reporte_seguro").select("*").order("fecha_hora", { ascending: false }),
+  ]);
+  for (const r of [tx, ar, se]) if (r.error) throw r.error;
+
+  state.feed = tx.data.map((t) => ({
+    id: t.id,
+    fecha_hora: t.fecha_hora,
+    total: Number(t.total),
+    anulada: !!t.anulada,
+    acudiente_id: t.acudiente_id,
+    motivo: t.motivo_anulacion ?? "",
+    cajero: t.usuarios?.nombre ?? "—",
+    cajero_id: t.cajero_id,
+    acudiente: t.acudientes ? `${t.acudientes.nombres} ${t.acudientes.apellidos}` : "—",
+    cedula: t.acudientes?.cedula ?? "",
+    detalles: (t.detalles_transaccion || []).map((d) => ({
+      rubro_nombre: d.rubro_nombre,
+      monto: Number(d.monto),
+      estudiante: d.estudiantes ? `${d.estudiantes.nombres} ${d.estudiantes.apellidos}` : null,
+    })),
+  }));
+  state.arqueo = ar.data.map((r) => ({ ...r, total_rubro: Number(r.total_rubro), cantidad: Number(r.cantidad) }));
+  state.seguro = se.data.map((r) => ({ ...r, monto: Number(r.monto) }));
+}
+
+// ---------- render ----------
+function renderAll(flash = false) {
+  renderStats();
+  renderFeed(flash);
+  renderArqueo();
+  renderDesglose();
+  renderSeguro();
+}
+
+function renderStats() {
+  const hoy = todayStr();
+  const delHoy = state.feed.filter((t) => localDate(t.fecha_hora) === hoy && !t.anulada);
+  $("#st-total").textContent = money(delHoy.reduce((s, t) => s + t.total, 0));
+  $("#st-count").textContent = delHoy.length;
+  $("#st-cajeros").textContent = new Set(delHoy.map((t) => t.cajero_id)).size;
+}
+
+function renderFeed(flash) {
+  $("#feed").innerHTML = state.feed.slice(0, 100).map((t, i) => `
+    <tr class="${flash && i === 0 ? "flash" : ""} ${t.anulada ? "anulada" : ""}">
+      <td>${fechaHora(t.fecha_hora)}</td>
+      <td>${esc(t.cajero)}</td>
+      <td>${esc(t.acudiente)}</td>
+      <td>${[...new Set(t.detalles.map((d) => d.rubro_nombre))].map((r) => `<span class="chip">${esc(r)}</span>`).join("")}</td>
+      <td class="num">${money(t.total)}</td>
+      <td class="num">
+        ${t.anulada ? `<span class="badge-anulada" title="${esc(t.motivo)}">ANULADA</span>` : ""}
+        ${t.anulada ? "" : `<button class="btn ghost" data-imprimir="${esc(t.id)}">Imprimir</button>`}
+        ${t.anulada && !DEMO ? `<button class="btn ghost" data-borrar-acud="${esc(t.acudiente_id)}" data-nombre="${esc(t.acudiente)}">Borrar acudiente</button>` : ""}
+        ${t.anulada || DEMO ? "" : `<button class="btn ghost" data-anular="${esc(t.id)}">Anular</button>`}
+      </td>
+    </tr>`).join("") || `<tr><td colspan="6" class="muted">Sin transacciones todavía.</td></tr>`;
+}
+
+async function borrarAcudienteAnulado(idAcudiente, nombre) {
+  if (!confirm(`¿Borrar a ${nombre} y todos sus estudiantes de la base?\nSe borran también sus cobros anulados. No se puede deshacer.`)) return;
+  const { error } = await state.sb.rpc("borrar_acudiente_sin_cobros", { p_acudiente: idAcudiente });
+  if (error) return alert("No se pudo borrar: " + error.message);
+  await cargarReal();
+  renderAll();
+  alert("Acudiente borrado. La terminal lo dejará de mostrar al sincronizar.");
+}
+
+async function anularCobro(id) {
+  const t = state.feed.find((x) => x.id === id);
+  if (!t || t.anulada) return;
+  const motivo = prompt(`Anular el cobro de ${t.acudiente} por ${money(t.total)}.\nEscribe el motivo (el cobro queda registrado como anulado):`);
+  if (motivo === null) return;
+  if (motivo.trim().length < 3) return alert("Escribe un motivo de al menos 3 caracteres.");
+  const { error } = await state.sb.rpc("anular_cobro", { p_id: id, p_motivo: motivo });
+  if (error) return alert("No se pudo anular: " + error.message);
+  await cargarReal();
+  renderAll();
+  if (t.acudiente_id && confirm(`¿Borrar también al acudiente ${t.acudiente} y sus estudiantes de la base?\nSolo se hace si no tienen otros cobros válidos. Los cobros anulados se eliminan junto con ellos.`)) {
+    const { error: e2 } = await state.sb.rpc("borrar_acudiente_sin_cobros", { p_acudiente: t.acudiente_id });
+    if (e2) return alert("No se pudo borrar: " + e2.message);
+    await cargarReal();
+    renderAll();
+    alert("Acudiente y estudiantes borrados. La terminal dejará de mostrarlos al sincronizar.");
+  }
+}
+
+function reciboDeTransaccion(t) {
+  return {
+    numero: t.id.slice(0, 8).toUpperCase(),
+    fecha: new Date(t.fecha_hora).toLocaleString("es-PA"),
+    cajero: t.cajero,
+    acudiente: t.acudiente,
+    cedulaAcudiente: t.cedula,
+    asociacion: state.asociacion ? { nombre: state.asociacion.nombre, logo_url: state.asociacion.logo_url } : null,
+    lineas: t.detalles.map((d) => ({
+      etiqueta: d.estudiante ? `${d.rubro_nombre} – ${d.estudiante}` : d.rubro_nombre,
+      monto: d.monto,
+    })),
+    total: t.total,
+  };
+}
+
+async function imprimirFactura(id) {
+  const t = state.feed.find((x) => x.id === id);
+  if (!t || t.anulada) return;
+  // Se abre la pestaña antes de generar el PDF para que el navegador no la bloquee.
+  const ventana = window.open("", "_blank");
+  try {
+    const doc = await window.generarReciboPdf(reciboDeTransaccion(t));
+    ventana.location = doc.output("bloburl");
+  } catch (err) {
+    console.error(err);
+    ventana?.close();
+    alert("No se pudo generar la factura: " + err.message);
+  }
+}
+
+// Suma por rubro (en el orden configurado por la asociación).
+function agruparRubros(filas) {
+  // Nombres de rubros: los configurados (en su orden) más cualquiera que aparezca en los cobros.
+  // Rubros activos siempre; desactivados solo si tienen cobros en el período (para que los totales cuadren).
+  const configurados = [...state.precios]
+    .filter((p) => p.activo !== false)
+    .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))
+    .map((p) => p.rubro_nombre);
+  const nombres = [...new Set([...configurados, ...filas.map((r) => r.rubro_nombre)])];
+  return nombres.map((nombre) => {
+    const xs = filas.filter((r) => r.rubro_nombre === nombre);
+    return {
+      nombre,
+      cantidad: xs.reduce((s, r) => s + Number(r.cantidad), 0),
+      total: xs.reduce((s, r) => s + Number(r.total_rubro), 0),
+    };
+  });
+}
+
+const filasRubro = (rs) => rs.map((r) => `<tr><td>${esc(r.nombre)}</td><td class="num">${r.cantidad}</td><td class="num">${money(r.total)}</td></tr>`).join("");
+
+function renderArqueo() {
+  const fInput = $("#arq-fecha");
+  if (!fInput.value) fInput.value = todayStr();
+  const sel = $("#arq-cajero");
+  const actual = sel.value;
+  const cajeros = [...new Map(state.arqueo.map((r) => [r.cajero_id, r.cajero])).entries()];
+  sel.innerHTML = `<option value="">Todos los cajeros</option>` + cajeros.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("");
+  sel.value = actual;
+
+  const fecha = fInput.value;
+  const cid = sel.value;
+  const filas = state.arqueo.filter((r) => r.fecha === fecha && (!cid || r.cajero_id === cid));
+  const porRubro = agruparRubros(filas);
+  $("#arq-rubros").innerHTML = filasRubro(porRubro);
+  $("#arq-total").textContent = money(porRubro.reduce((s, r) => s + r.total, 0));
+
+  const porCajero = new Map();
+  for (const r of filas) {
+    const c = porCajero.get(r.cajero_id) || { nombre: r.cajero, cantidad: 0, total: 0 };
+    c.cantidad += Number(r.cantidad);
+    c.total += Number(r.total_rubro);
+    porCajero.set(r.cajero_id, c);
+  }
+  $("#arq-cajeros").innerHTML = [...porCajero.values()]
+    .map((c) => `<tr><td>${esc(c.nombre)}</td><td class="num">${c.cantidad}</td><td class="num">${money(c.total)}</td></tr>`).join("")
+    || `<tr><td colspan="3" class="muted">Sin cobros en esta fecha.</td></tr>`;
+}
+
+function renderDesglose() {
+  const d = $("#des-desde");
+  const h = $("#des-hasta");
+  if (!d.value) { const n = new Date(); d.value = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-01`; }
+  if (!h.value) h.value = todayStr();
+  const filas = state.arqueo.filter((r) => r.fecha >= d.value && r.fecha <= h.value);
+  const porRubro = agruparRubros(filas);
+  $("#des-cards").innerHTML = porRubro.map((r) =>
+    `<div class="card rubro"><span>${esc(r.nombre)}</span><strong>${money(r.total)}</strong><small>${r.cantidad} cobros</small></div>`).join("");
+  $("#des-tabla").innerHTML = filasRubro(porRubro);
+  $("#des-total").textContent = money(porRubro.reduce((s, r) => s + r.total, 0));
+}
+
+function renderSeguro() {
+  $("#seg-count").textContent = `${state.seguro.length} pagos de seguro de vida`;
+  $("#seg-tabla").innerHTML = state.seguro.map((s) => `
+    <tr>
+      <td>${esc(s.nombres)}</td>
+      <td>${esc(s.apellidos)}</td>
+      <td>${esc(s.cedula)}</td>
+      <td>${esc(s.grado)}</td>
+      <td class="num">${esc(s.edad)}</td>
+      <td>${fechaHora(s.fecha_hora)}</td>
+    </tr>`).join("") || `<tr><td colspan="6" class="muted">Aún no hay pagos de seguro.</td></tr>`;
+}
+
+function exportarSeguroExcel() {
+  const cab = ["Nombres", "Apellidos", "Cédula", "Grado", "Edad", "Fecha de pago", "Monto"];
+  const filas = state.seguro.map((s) => [
+    s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.edad ?? "", fechaHora(s.fecha_hora), Number(s.monto),
+  ]);
+  const hoja = XLSX.utils.aoa_to_sheet([cab, ...filas]);
+  hoja["!cols"] = [{ wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 8 }, { wch: 18 }, { wch: 10 }];
+  const libro = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(libro, hoja, "Seguro de vida");
+  XLSX.writeFile(libro, `seguro-vida-${todayStr()}.xlsx`);
+}
+
+function exportarSeguroPdf() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "letter" });
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(47, 93, 58);
+  doc.text("Reporte de seguro de vida", 40, 40);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90);
+  doc.text(`Asociación de Padres de Familia C.E.B.G. de Finca 4 · Generado ${new Date().toLocaleString("es-PA")} · ${state.seguro.length} estudiantes`, 40, 58);
+  doc.autoTable({
+    startY: 70,
+    head: [["Nombres", "Apellidos", "Cédula", "Grado", "Edad", "Fecha de pago", "Monto"]],
+    body: state.seguro.map((s) => [s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.edad ?? "", fechaHora(s.fecha_hora), money(s.monto)]),
+    headStyles: { fillColor: [47, 93, 58] },
+    styles: { fontSize: 9 },
+  });
+  doc.save(`seguro-vida-${todayStr()}.pdf`);
+}
+
+// ---------- precios y rubros de la asociación ----------
+async function cargarPrecios() {
+  if (DEMO) return;
+  const { data, error } = await state.sb.from("configuracion_precios")
+    .select("id,rubro_nombre,monto,tipo,activo,orden").order("orden").order("rubro_nombre");
+  if (error) throw error;
+  state.precios = data.map((p) => ({ ...p, monto: Number(p.monto) }));
+  renderPrecios();
+  // Arqueo y desglose usan la lista de rubros: se actualizan al cambiarla.
+  renderArqueo();
+  renderDesglose();
+}
+
+function renderPrecios() {
+  $("#pr-tabla").innerHTML = state.precios.map((p) => `
+    <tr class="${p.activo ? "" : "anulada"}" data-id="${esc(p.id)}">
+      <td>${esc(p.rubro_nombre)}</td>
+      <td class="num"><input type="number" step="0.01" min="0" data-f="monto" value="${p.monto}" style="width:110px"></td>
+      <td><select data-f="tipo"><option ${p.tipo === "Familiar" ? "selected" : ""}>Familiar</option><option ${p.tipo === "Estudiante" ? "selected" : ""}>Estudiante</option></select></td>
+      <td class="num"><input type="number" data-f="orden" value="${p.orden ?? 0}" style="width:70px"></td>
+      <td>${p.activo ? "Activo" : "Inactivo"}</td>
+      <td class="num">
+        <button class="btn primary" data-guardar="${esc(p.id)}">Guardar</button>
+        <button class="btn ghost" data-activo="${esc(p.id)}" data-valor="${p.activo}">${p.activo ? "Desactivar" : "Activar"}</button>
+      </td>
+    </tr>`).join("") || `<tr><td colspan="6" class="muted">Sin rubros configurados.</td></tr>`;
+}
+
+async function guardarFila(tr) {
+  const monto = Number(tr.querySelector('[data-f="monto"]').value);
+  const tipo = tr.querySelector('[data-f="tipo"]').value;
+  const orden = Number(tr.querySelector('[data-f="orden"]').value || 0);
+  if (!(monto >= 0)) return setMsg("#pr-msg", "El monto no puede ser negativo.", true);
+  const { error } = await state.sb.from("configuracion_precios").update({ monto, tipo, orden }).eq("id", tr.dataset.id);
+  if (error) return setMsg("#pr-msg", "No se pudo guardar: " + error.message, true);
+  setMsg("#pr-msg", "Cambios guardados. Los cobros nuevos usarán estos valores.");
+  await cargarPrecios();
+}
+
+async function cambiarActivo(id, activoActual) {
+  const { error } = await state.sb.from("configuracion_precios").update({ activo: !activoActual }).eq("id", id);
+  if (error) return setMsg("#pr-msg", "No se pudo cambiar: " + error.message, true);
+  await cargarPrecios();
+}
+
+async function crearPrecio(e) {
+  e.preventDefault();
+  const nombre = $("#pr-nombre").value.trim();
+  const monto = Number($("#pr-monto").value);
+  if (!nombre) return setMsg("#pr-msg", "Escribe el nombre del rubro.", true);
+  if (!(monto >= 0)) return setMsg("#pr-msg", "Escribe un monto válido.", true);
+  const { error } = await state.sb.from("configuracion_precios").insert({
+    rubro_nombre: nombre, monto, tipo: $("#pr-tipo").value, orden: Number($("#pr-orden").value || 0), activo: true,
+  });
+  if (error) return setMsg("#pr-msg", error.code === "23505" ? "Ya existe un rubro con ese nombre." : "No se pudo agregar: " + error.message, true);
+  e.target.reset();
+  $("#pr-orden").value = "10";
+  setMsg("#pr-msg", `Rubro "${nombre}" agregado.`);
+  await cargarPrecios();
+}
+
+// ---------- asociaciones (multi-asociación) ----------
+const LOGO_DEFECTO = "../assets/logo-apf-de-cobros.png";
+const NOMBRE_DEFECTO = "Aplicación POS Asociación";
+
+function pintarAsociacion() {
+  const a = state.asociacion;
+  $("#nombre-asoc").textContent = a?.nombre || NOMBRE_DEFECTO;
+  $("#logo-asoc").src = a?.logo_url || LOGO_DEFECTO;
+  if (a) $("#ma-nombre").value = a.nombre;
+}
+
+async function cargarAsociacion() {
+  if (!state.asociacionId) return;
+  const { data, error } = await state.sb.from("asociaciones").select("id,nombre,logo_url").eq("id", state.asociacionId).maybeSingle();
+  if (!error && data) state.asociacion = data;
+  pintarAsociacion();
+}
+
+async function cargarAsociaciones() {
+  const { data, error } = await state.sb.from("asociaciones").select("id,nombre,activa").order("nombre");
+  if (error) throw error;
+  state.asociaciones = data;
+  $("#asoc-tabla").innerHTML = data.map((a) => `<tr>
+      <td>${a.logo_url ? `<img src="${esc(a.logo_url)}" alt="" style="height:32px;vertical-align:middle;margin-right:8px">` : ""}${esc(a.nombre)}</td>
+      <td>${a.activa ? "Activa" : "Inactiva"}</td>
+      <td class="num">
+        <input type="file" accept="image/png,image/jpeg" data-logo-de="${esc(a.id)}" style="min-width:0;width:200px">
+        <button class="btn ghost" data-subir-logo="${esc(a.id)}">Subir logo</button>
+      </td>
+    </tr>`).join("")
+    || `<tr><td colspan="3" class="muted">Sin asociaciones.</td></tr>`;
+  $("#aa-asoc").innerHTML = data.map((a) => `<option value="${esc(a.id)}">${esc(a.nombre)}</option>`).join("");
+}
+
+// Sube el logo al bucket "logos" en la carpeta de la asociación y devuelve su URL pública.
+async function subirLogo(file, asociacionId) {
+  const ruta = `${asociacionId}/logo.png`;
+  const { error } = await state.sb.storage.from("logos").upload(ruta, file, { upsert: true, contentType: file.type });
+  if (error) throw error;
+  const { data } = state.sb.storage.from("logos").getPublicUrl(ruta);
+  return `${data.publicUrl}?v=${Date.now()}`;
+}
+
+function setMsg(sel, texto, err = false) {
+  const p = $(sel);
+  p.textContent = texto;
+  p.style.color = err ? "#a33" : "#1d6b32";
+}
+
+async function guardarMiAsociacion(e) {
+  e.preventDefault();
+  const nombre = $("#ma-nombre").value.trim();
+  const archivo = $("#ma-logo").files[0];
+  if (!nombre) return setMsg("#ma-msg", "Escribe el nombre.", true);
+  try {
+    const cambios = { nombre };
+    if (archivo) cambios.logo_url = await subirLogo(archivo, state.asociacionId);
+    const { error } = await state.sb.from("asociaciones").update(cambios).eq("id", state.asociacionId);
+    if (error) throw error;
+    await cargarAsociacion();
+    setMsg("#ma-msg", "Asociación actualizada. Las facturas nuevas usarán estos datos.");
+  } catch (err) {
+    setMsg("#ma-msg", "No se pudo guardar: " + err.message, true);
+  }
+}
+
+async function crearAsociacion(e) {
+  e.preventDefault();
+  const nombre = $("#asoc-nombre").value.trim();
+  const archivo = $("#asoc-logo").files[0];
+  if (!nombre) return setMsg("#asoc-msg", "Escribe el nombre.", true);
+  try {
+    const slug = nombre.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36);
+    const { data, error } = await state.sb.from("asociaciones").insert({ nombre, slug }).select("id").single();
+    if (error) throw error;
+    if (archivo) {
+      const url = await subirLogo(archivo, data.id);
+      const { error: e2 } = await state.sb.from("asociaciones").update({ logo_url: url }).eq("id", data.id);
+      if (e2) throw e2;
+    }
+    e.target.reset();
+    await cargarAsociaciones();
+    setMsg("#asoc-msg", "Asociación creada con precios por defecto. Ahora crea su administrador.");
+  } catch (err) {
+    setMsg("#asoc-msg", "No se pudo crear: " + err.message, true);
+  }
+}
+
+async function crearAdminAsociacion(e) {
+  e.preventDefault();
+  setMsg("#aa-msg", "Creando administrador…");
+  const { error } = await state.sb.functions.invoke("crear-cajero", {
+    body: {
+      rol: "admin",
+      asociacion_id: $("#aa-asoc").value,
+      nombre: $("#aa-nombre").value,
+      email: $("#aa-email").value,
+      password: $("#aa-pass").value,
+    },
+  });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* sin detalle */ }
+    return setMsg("#aa-msg", "No se pudo crear: " + msg, true);
+  }
+  e.target.reset();
+  setMsg("#aa-msg", "Administrador creado. Ya puede entrar al dashboard de su asociación.");
+}
+
+// ---------- autenticación y tiempo real (modo Supabase) ----------
+function mostrarLogin(msg = "") {
+  show("#login", true);
+  show("#app", false);
+  show("#logout", false);
+  $("#login-msg").textContent = msg;
+}
+
+async function entrar(user) {
+  const { data, error } = await state.sb.from("usuarios").select("rol,activo,asociacion_id").eq("id", user.id).maybeSingle();
+  if (error || !data || !["admin", "superadmin"].includes(data.rol) || !data.activo) {
+    await state.sb.auth.signOut();
+    return mostrarLogin("Esta cuenta no tiene permisos de administrador.");
+  }
+  show("#login", false);
+  show("#app", true);
+  show("#logout", true);
+  state.userId = user.id;
+  state.esSuperadmin = data.rol === "superadmin";
+  state.asociacionId = data.asociacion_id;
+
+  if (state.esSuperadmin) {
+    // Superadministrador: solo gestiona asociaciones y sus administradores.
+    document.querySelectorAll("#app .tab").forEach((b) => b.classList.toggle("hidden", b.dataset.tab !== "asociaciones"));
+    document.querySelectorAll("#app .tabpanel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-asociaciones"));
+    document.querySelectorAll("#app .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "asociaciones"));
+    show(".stats", false);
+    await cargarAsociacion();
+    await cargarAsociaciones();
+    return;
+  }
+
+  show("#tab-btn-asoc", false);
+  show("#tab-btn-cajeros", true);
+  show("#tab-btn-precios", true);
+  show("#mi-asoc-card", true);
+  await cargarAsociacion();
+  await cargarPrecios();
+  await cargarReal();
+  await cargarUsuarios();
+  renderAll();
+  renderCajeros();
+  state.sb.channel("transacciones-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "transacciones" }, async () => {
+      await cargarReal();
+      renderAll(true);
+    })
+    .subscribe((status) => setLive(status === "SUBSCRIBED"));
+}
+
+async function onLogin(e) {
+  e.preventDefault();
+  const { error } = await state.sb.auth.signInWithPassword({
+    email: $("#email").value.trim(),
+    password: $("#password").value,
+  });
+  if (error) return mostrarLogin(`No se pudo iniciar sesión: ${error.message}`);
+  const { data: { user } } = await state.sb.auth.getUser();
+  await entrar(user);
+}
+
+async function iniciarReal() {
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+  state.sb = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+  $("#login-form").addEventListener("submit", onLogin);
+  $("#logout").addEventListener("click", async () => {
+    await state.sb.auth.signOut();
+    location.reload();
+  });
+  const { data } = await state.sb.auth.getSession();
+  if (data.session) await entrar(data.session.user);
+  else mostrarLogin();
+}
+
+// ---------- gestión de cajeros ----------
+async function cargarUsuarios() {
+  const { data, error } = await state.sb.from("usuarios").select("id,nombre,rol,activo").order("nombre");
+  if (error) throw error;
+  state.usuarios = data;
+}
+
+function setCajMsg(texto, err = false) {
+  const p = $("#caj-msg");
+  p.textContent = texto;
+  p.style.color = err ? "#a33" : "#1d6b32";
+}
+
+function renderCajeros() {
+  const tb = $("#caj-tabla");
+  if (DEMO) {
+    tb.innerHTML = `<tr><td colspan="4" class="muted">Disponible cuando el dashboard esté conectado a Supabase.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = state.usuarios.map((u) => {
+    const accion = u.id === state.userId
+      ? `<span class="muted">Tú</span>`
+      : `<button class="btn ghost" data-toggle="${esc(u.id)}" data-activo="${u.activo}">${u.activo ? "Desactivar" : "Activar"}</button>`;
+    return `<tr>
+      <td>${esc(u.nombre)}</td>
+      <td>${esc(u.rol)}</td>
+      <td>${u.activo ? "Activo" : "Inactivo"}</td>
+      <td class="num">${accion}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="4" class="muted">Sin usuarios.</td></tr>`;
+}
+
+async function crearCajero(e) {
+  e.preventDefault();
+  if (DEMO) return setCajMsg("Conecta el dashboard a Supabase para crear cajeros.", true);
+  setCajMsg("Creando cajero…");
+  const { error } = await state.sb.functions.invoke("crear-cajero", {
+    body: {
+      nombre: $("#caj-nombre").value,
+      email: $("#caj-email").value,
+      password: $("#caj-pass").value,
+    },
+  });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* sin detalle */ }
+    return setCajMsg("No se pudo crear: " + msg, true);
+  }
+  e.target.reset();
+  setCajMsg("Cajero creado. Entrégale el correo y la contraseña temporal.");
+  await cargarUsuarios();
+  renderCajeros();
+}
+
+// ---------- arranque ----------
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tabpanel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + b.dataset.tab));
+}));
+["#arq-fecha", "#arq-cajero"].forEach((s) => $(s).addEventListener("input", renderArqueo));
+["#des-desde", "#des-hasta"].forEach((s) => $(s).addEventListener("input", renderDesglose));
+$("#seg-excel").addEventListener("click", exportarSeguroExcel);
+$("#seg-pdf").addEventListener("click", exportarSeguroPdf);
+$("#feed").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-imprimir]");
+  if (b) imprimirFactura(b.dataset.imprimir);
+  const a = e.target.closest("[data-anular]");
+  if (a) anularCobro(a.dataset.anular);
+  const ba = e.target.closest("[data-borrar-acud]");
+  if (ba) borrarAcudienteAnulado(ba.dataset.borrarAcud, ba.dataset.nombre);
+});
+$("#cajero-form").addEventListener("submit", crearCajero);
+$("#mi-asoc-form").addEventListener("submit", guardarMiAsociacion);
+$("#pr-form").addEventListener("submit", crearPrecio);
+$("#asoc-tabla").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-subir-logo]");
+  if (!b) return;
+  const id = b.dataset.subirLogo;
+  const archivo = document.querySelector(`[data-logo-de="${id}"]`)?.files[0];
+  if (!archivo) return setMsg("#asoc-msg", "Elige primero una imagen para esa asociación.", true);
+  try {
+    const url = await subirLogo(archivo, id);
+    const { error } = await state.sb.from("asociaciones").update({ logo_url: url }).eq("id", id);
+    if (error) throw error;
+    await cargarAsociaciones();
+    setMsg("#asoc-msg", "Logo actualizado.");
+  } catch (err) {
+    setMsg("#asoc-msg", "No se pudo subir el logo: " + (err.message || err), true);
+  }
+});
+$("#pr-tabla").addEventListener("click", (e) => {
+  const g = e.target.closest("[data-guardar]");
+  if (g) guardarFila(g.closest("tr"));
+  const a = e.target.closest("[data-activo]");
+  if (a) cambiarActivo(a.dataset.activo, a.dataset.valor === "true");
+});
+$("#asoc-form").addEventListener("submit", crearAsociacion);
+$("#admin-asoc-form").addEventListener("submit", crearAdminAsociacion);
+$("#caj-tabla").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-toggle]");
+  if (!btn) return;
+  const { error } = await state.sb.from("usuarios")
+    .update({ activo: btn.dataset.activo !== "true" })
+    .eq("id", btn.dataset.toggle);
+  if (error) return setCajMsg("No se pudo cambiar el estado: " + error.message, true);
+  await cargarUsuarios();
+  renderCajeros();
+});
+renderCajeros();
+
+if (DEMO) {
+  iniciarDemo();
+} else {
+  iniciarReal().catch((err) => {
+    console.error(err);
+    mostrarLogin("No se pudo conectar con Supabase: " + (err?.message || err) + ". Revisa dashboard/config.js.");
+  });
+}

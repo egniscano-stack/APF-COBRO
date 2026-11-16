@@ -1,0 +1,81 @@
+// Recibo en Carta con dos copias (Padre de Familia y Archivo APF).
+// Lo usa el dashboard para reimprimir facturas del monitor en vivo.
+const _logos = new Map();
+
+async function _cargarLogo(url) {
+  if (!_logos.has(url)) {
+    const blob = await (await fetch(url)).blob();
+    _logos.set(url, await new Promise((resolve) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.readAsDataURL(blob);
+    }));
+  }
+  return _logos.get(url);
+}
+
+function _dibujarMitad(doc, r, logo, y0, copia) {
+  const L = 40, R = 572;
+  doc.addImage(logo, "PNG", L, y0 + 14, 68, 68);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  const nombre = (r.asociacion?.nombre || "Asociación de Padres de Familia C.E.B.G. de Finca 4").toUpperCase();
+  const lineas = doc.splitTextToSize(nombre, 400).slice(0, 2);
+  lineas.forEach((t, i) => doc.text(t, 120, y0 + 30 + i * 14));
+  const yCopia = y0 + 30 + lineas.length * 14 + 4;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.text(copia.toUpperCase(), 120, yCopia);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.text(`RECIBO Nº ${r.numero}`, R, y0 + 30, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.text(`Fecha: ${r.fecha}`, R, y0 + 44, { align: "right" });
+  doc.text(`Cajero: ${r.cajero || "—"}`, R, y0 + 58, { align: "right" });
+
+  doc.setDrawColor(150);
+  doc.line(L, y0 + 84, R, y0 + 84);
+  doc.text(`Acudiente: ${r.acudiente}`, L, y0 + 102);
+  doc.text(`Cédula: ${r.cedulaAcudiente || "—"}`, L, y0 + 116);
+
+  let y = y0 + 140;
+  doc.setFont("helvetica", "bold");
+  doc.text("Concepto", L, y);
+  doc.text("Monto", R, y, { align: "right" });
+  doc.line(L, y + 5, R, y + 5);
+  y += 19;
+  doc.setFont("helvetica", "normal");
+  for (const l of r.lineas) {
+    doc.text(l.etiqueta, L, y, { maxWidth: 420 });
+    doc.text("$" + Number(l.monto).toFixed(2), R, y, { align: "right" });
+    y += 15;
+  }
+  doc.line(L, y, R, y);
+  y += 17;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.text("TOTAL", L, y);
+  doc.text("$" + Number(r.total).toFixed(2), R, y, { align: "right" });
+
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  doc.line(L, y0 + 350, L + 200, y0 + 350);
+  doc.text("Firma del cajero", L, y0 + 364);
+}
+
+window.generarReciboPdf = async function (r, logoUrl = "../assets/logo-apf-de-cobros.png") {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const logo = await _cargarLogo(r.asociacion?.logo_url || logoUrl);
+  _dibujarMitad(doc, r, logo, 0, "Copia Padre de Familia");
+  doc.setDrawColor(120);
+  doc.setLineDashPattern([5, 4], 0);
+  doc.line(30, 396, 582, 396);
+  doc.setLineDashPattern([], 0);
+  doc.setFontSize(7);
+  doc.text("- - - - - - - - corte - - - - - - - -", 260, 392);
+  _dibujarMitad(doc, r, logo, 396, "Copia Archivo APF");
+  return doc;
+};

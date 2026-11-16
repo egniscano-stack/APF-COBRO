@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard APF · C.E.B.G. de Finca 4</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="recibo.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img id="logo-asoc" src="../assets/logo-apf-de-cobros.png" alt="Logo de la asociación">
+      <div>
+        <h1 id="nombre-asoc">Aplicación POS Asociación</h1>
+        <span class="sub">Dashboard administrativo</span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="live-status" class="pill pill-off">Sin conexión en vivo</span>
+      <button id="logout" class="btn ghost hidden">Salir</button>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="banner hidden">
+    Modo demostración: datos de ejemplo. Completa <code>dashboard/config.js</code> para conectar con Supabase.
+  </div>
+
+  <section id="login" class="login hidden">
+    <form id="login-form" class="card login-card">
+      <img src="../assets/logo-apf-de-cobros.png" alt="Logo APF de Cobros">
+      <label>Correo
+        <input type="email" id="email" required autocomplete="username">
+      </label>
+      <label>Contraseña
+        <input type="password" id="password" required autocomplete="current-password">
+      </label>
+      <button class="btn primary" type="submit">Ingresar</button>
+      <p id="login-msg" class="msg"></p>
+    </form>
+  </section>
+
+  <main id="app" class="hidden">
+    <nav class="tabs">
+      <button class="tab active" data-tab="vivo">Monitoreo en vivo</button>
+      <button class="tab" data-tab="arqueo">Arqueo de caja</button>
+      <button class="tab" data-tab="desglose">Desglose por rubro</button>
+      <button class="tab" data-tab="seguro">Reporte de seguro</button>
+      <button class="tab" id="tab-btn-cajeros" data-tab="cajeros">Cajeros</button>
+      <button class="tab hidden" id="tab-btn-precios" data-tab="precios">Precios y rubros</button>
+      <button class="tab hidden" id="tab-btn-asoc" data-tab="asociaciones">Asociaciones</button>
+    </nav>
+
+    <section class="stats">
+      <div class="card stat"><span>Recaudado hoy</span><strong id="st-total">$0.00</strong></div>
+      <div class="card stat"><span>Cobros hoy</span><strong id="st-count">0</strong></div>
+      <div class="card stat"><span>Cajeros activos hoy</span><strong id="st-cajeros">0</strong></div>
+    </section>
+
+    <section id="tab-vivo" class="tabpanel">
+      <div class="card">
+        <h2>Transacciones recientes</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Fecha y hora</th><th>Cajero</th><th>Acudiente</th><th>Rubros</th><th class="num">Total</th><th></th></tr>
+            </thead>
+            <tbody id="feed"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-arqueo" class="tabpanel hidden">
+      <div class="card">
+        <div class="filters">
+          <label>Fecha <input type="date" id="arq-fecha"></label>
+          <label>Cajero <select id="arq-cajero"></select></label>
+        </div>
+        <h2>Rubros</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rubro</th><th class="num">Cobros</th><th class="num">Total</th></tr></thead>
+            <tbody id="arq-rubros"></tbody>
+            <tfoot><tr><th>Efectivo a entregar</th><th></th><th class="num" id="arq-total">$0.00</th></tr></tfoot>
+          </table>
+        </div>
+        <h2>Por cajero</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Cajero</th><th class="num">Cobros</th><th class="num">Total</th></tr></thead>
+            <tbody id="arq-cajeros"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-desglose" class="tabpanel hidden">
+      <div class="card">
+        <div class="filters">
+          <label>Desde <input type="date" id="des-desde"></label>
+          <label>Hasta <input type="date" id="des-hasta"></label>
+        </div>
+        <div id="des-cards" class="rubro-cards"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rubro</th><th class="num">Cobros</th><th class="num">Total</th></tr></thead>
+            <tbody id="des-tabla"></tbody>
+            <tfoot><tr><th>Total general</th><th></th><th class="num" id="des-total">$0.00</th></tr></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-seguro" class="tabpanel hidden">
+      <div class="card">
+        <div class="filters">
+          <span id="seg-count" class="muted"></span>
+          <button id="seg-excel" class="btn ghost">Excel</button>
+          <button id="seg-pdf" class="btn primary">PDF</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Nombres</th><th>Apellidos</th><th>Cédula</th><th>Grado</th><th class="num">Edad</th><th>Fecha de pago</th></tr>
+            </thead>
+            <tbody id="seg-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-cajeros" class="tabpanel hidden">
+      <div class="card" id="mi-asoc-card">
+        <h2>Mi asociación</h2>
+        <form id="mi-asoc-form" class="filters">
+          <label>Nombre de la asociación <input id="ma-nombre" required></label>
+          <label>Logo (PNG o JPG) <input id="ma-logo" type="file" accept="image/png,image/jpeg"></label>
+          <button class="btn primary" type="submit">Guardar</button>
+        </form>
+        <p id="ma-msg" class="msg"></p>
+      </div>
+      <div class="card">
+        <h2>Crear cajero</h2>
+        <form id="cajero-form" class="filters">
+          <label>Nombre <input id="caj-nombre" required></label>
+          <label>Correo <input id="caj-email" type="email" required></label>
+          <label>Contraseña temporal <input id="caj-pass" type="password" minlength="8" required></label>
+          <button class="btn primary" type="submit">Crear cajero</button>
+        </form>
+        <p id="caj-msg" class="msg"></p>
+        <h2>Usuarios</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nombre</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="caj-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <section id="tab-precios" class="tabpanel hidden">
+      <div class="card">
+        <h2>Rubros y precios de la asociación</h2>
+        <p class="muted">Los cambios aplican a los cobros nuevos. Los nombres no se cambian para no afectar los cobros anteriores: para otro nombre, crea un rubro nuevo y desactiva el anterior.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rubro</th><th class="num">Monto</th><th>Tipo</th><th class="num">Orden</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="pr-tabla"></tbody>
+          </table>
+        </div>
+        <h2>Nuevo rubro</h2>
+        <form id="pr-form" class="filters">
+          <label>Nombre <input id="pr-nombre" required></label>
+          <label>Monto ($) <input id="pr-monto" type="number" step="0.01" min="0" required></label>
+          <label>Tipo
+            <select id="pr-tipo">
+              <option value="Familiar">Familiar (una vez por acudiente)</option>
+              <option value="Estudiante">Por estudiante</option>
+            </select>
+          </label>
+          <label>Orden <input id="pr-orden" type="number" value="10"></label>
+          <button class="btn primary" type="submit">Agregar rubro</button>
+        </form>
+        <p id="pr-msg" class="msg"></p>
+      </div>
+    </section>
+
+    <section id="tab-asociaciones" class="tabpanel hidden">
+      <div class="card">
+        <h2>Nueva asociación</h2>
+        <form id="asoc-form" class="filters">
+          <label>Nombre <input id="asoc-nombre" required></label>
+          <label>Logo (PNG o JPG) <input id="asoc-logo" type="file" accept="image/png,image/jpeg"></label>
+          <button class="btn primary" type="submit">Crear asociación</button>
+        </form>
+        <p id="asoc-msg" class="msg"></p>
+        <h2>Asociaciones</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nombre</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="asoc-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Administrador de una asociación</h2>
+        <form id="admin-asoc-form" class="filters">
+          <label>Asociación <select id="aa-asoc" required></select></label>
+          <label>Nombre <input id="aa-nombre" required></label>
+          <label>Correo <input id="aa-email" type="email" required></label>
+          <label>Contraseña temporal <input id="aa-pass" type="password" minlength="8" required></label>
+          <button class="btn primary" type="submit">Crear administrador</button>
+        </form>
+        <p id="aa-msg" class="msg"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

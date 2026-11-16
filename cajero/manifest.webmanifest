@@ -1,0 +1,11 @@
+{
+  "name": "Aplicación POS Asociación",
+  "short_name": "POS APF",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#2f5d3a",
+  "icons": [
+    { "src": "logo.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

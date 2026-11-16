@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2f5d3a">
+  <title>Cobro APF · C.E.B.G. de Finca 4</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="logo.png">
+  <link rel="stylesheet" href="../dashboard/styles.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img id="logo-asoc" src="logo-login.png" alt="Logo de la asociación">
+      <div>
+        <h1 id="nombre-asoc">Terminal de cobro</h1>
+        <span class="sub" id="usuario"></span>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="estado" class="pill pill-off">…</span>
+      <span id="pendientes" class="pill pill-off hidden"></span>
+      <button id="btn-sync" class="btn ghost hidden">Sincronizar</button>
+      <button id="btn-salir" class="btn ghost hidden">Salir</button>
+    </div>
+  </header>
+
+  <div id="msg" class="banner hidden"></div>
+
+  <section id="login" class="login hidden">
+    <form id="login-form" class="card login-card">
+      <img src="logo-login.png" alt="Logo APF de Cobros">
+      <label>Correo
+        <input type="email" id="cj-email" required autocomplete="username">
+      </label>
+      <label>Contraseña
+        <input type="password" id="cj-pass" required autocomplete="current-password">
+      </label>
+      <button class="btn primary" type="submit">Ingresar</button>
+      <p id="login-msg" class="msg"></p>
+    </form>
+  </section>
+
+  <main id="app" class="hidden">
+    <!-- Paso 1: acudiente -->
+    <section id="paso-acudiente" class="paso">
+      <div class="card">
+        <h2>1. Acudiente</h2>
+        <div class="fila">
+          <label class="grow">Cédula del acudiente
+            <input id="ac-cedula" autocomplete="off">
+          </label>
+          <button id="ac-buscar" class="btn primary">Buscar</button>
+        </div>
+        <div class="fila">
+          <button id="ac-escanear" class="btn ghost">Escanear cédula (cámara)</button>
+          <button id="ac-foto" class="btn ghost">Foto del frente</button>
+        </div>
+        <div id="ac-nuevo" class="hidden">
+          <p class="muted">Acudiente nuevo. Completa sus datos:</p>
+          <label>Nombres <input id="ac-nombres"></label>
+          <label>Apellidos <input id="ac-apellidos"></label>
+          <div class="fila end">
+            <button id="ac-crear" class="btn primary">Guardar y continuar</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paso 2: estudiantes -->
+    <section id="paso-estudiantes" class="paso hidden">
+      <div class="card">
+        <h2>2. Estudiantes</h2>
+        <p id="ac-resumen" class="muted"></p>
+        <div id="est-lista"></div>
+        <button id="est-nuevo-btn" class="btn ghost">+ Agregar estudiante</button>
+
+        <div id="est-form" class="hidden">
+          <h2>Nuevo estudiante</h2>
+          <div class="fila">
+            <button id="est-escanear" class="btn ghost">Escanear cédula (cámara)</button>
+            <button id="est-foto" class="btn ghost">Fotos: reverso y frente</button>
+          </div>
+          <label>Cédula (opcional) <input id="est-cedula"></label>
+          <label>Nombres <input id="est-nombres"></label>
+          <label>Apellidos <input id="est-apellidos"></label>
+          <label>Fecha de nacimiento <input type="date" id="est-nac"></label>
+          <label>Grado <select id="est-grado"></select></label>
+          <div class="fila end">
+            <button id="est-cancelar" class="btn ghost">Cancelar</button>
+            <button id="est-guardar" class="btn primary">Guardar estudiante</button>
+          </div>
+          <p id="est-msg" class="msg"></p>
+        </div>
+
+        <div class="fila end">
+          <button id="ac-eliminar" class="btn ghost">Eliminar acudiente</button>
+          <button id="est-volver" class="btn ghost">Volver</button>
+          <button id="est-continuar" class="btn primary">Continuar al cobro</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paso 3: cobro -->
+    <section id="paso-cobro" class="paso hidden">
+      <div class="card">
+        <h2>3. Cobro</h2>
+        <p id="cobro-acudiente" class="muted"></p>
+        <h2>Rubros</h2>
+        <div id="cobro-rubros" class="checks"></div>
+        <div id="cobro-seguro-wrap" class="hidden">
+          <h2>Estudiantes que pagan</h2>
+          <div id="cobro-seguro" class="checks"></div>
+        </div>
+        <div class="total">
+          <span>Total</span>
+          <strong id="cobro-total">$0.00</strong>
+        </div>
+        <div class="fila end">
+          <button id="cobro-volver" class="btn ghost">Volver</button>
+          <button id="cobro-preview" class="btn primary">Vista previa</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paso 4: listo -->
+    <section id="paso-listo" class="paso hidden">
+      <div class="card centro">
+        <h2>Cobro registrado</h2>
+        <p id="listo-resumen" class="muted"></p>
+        <button id="pdf-descargar" class="btn primary">Descargar recibo PDF</button>
+        <button id="pdf-abrir" class="btn ghost">Abrir para imprimir</button>
+        <button id="nuevo-cobro" class="btn primary">Nuevo cobro</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Vista previa -->
+  <div id="modal-preview" class="modal hidden">
+    <div class="modal-card">
+      <h2>Vista previa del recibo</h2>
+      <div id="preview-body"></div>
+      <div class="fila end">
+        <button id="preview-cancelar" class="btn ghost">Volver</button>
+        <button id="preview-confirmar" class="btn primary">Confirmar cobro</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Captura por foto con guía de carnet -->
+  <div id="modal-captura" class="modal hidden">
+    <div class="modal-card">
+      <h2 id="captura-titulo">Foto</h2>
+      <p class="muted">Centra el carnet dentro del recuadro, con buena luz y sin reflejos.</p>
+      <div class="captura-box">
+        <video id="captura-video" playsinline muted></video>
+        <div class="guia"></div>
+      </div>
+      <div class="fila end">
+        <button id="captura-cancelar" class="btn ghost">Cancelar</button>
+        <button id="captura-tomar" class="btn primary">Tomar foto</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Escáner de cámara -->
+  <div id="modal-escaner" class="modal hidden">
+    <div class="modal-card">
+      <h2 id="escaner-titulo">Escanea el reverso de la cédula</h2>
+      <video id="video" playsinline muted></video>
+      <p class="muted">Coloca el código PDF417 dentro del recuadro.</p>
+      <button id="escaner-cerrar" class="btn ghost">Cancelar</button>
+    </div>
+  </div>
+
+  <script src="../dashboard/config.js"></script>
+  <script type="module" src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  </script>
+</body>
+</html>

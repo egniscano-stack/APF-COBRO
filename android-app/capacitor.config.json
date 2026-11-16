@@ -1,0 +1,8 @@
+{
+  "appId": "org.asociacionapf.pos",
+  "appName": "POS APF",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
