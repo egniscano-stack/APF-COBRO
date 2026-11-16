@@ -562,6 +562,7 @@ async function entrar(user) {
     document.querySelectorAll("#app .tabpanel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-asociaciones"));
     document.querySelectorAll("#app .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "asociaciones"));
     show(".stats", false);
+    show("#live-status", false); // no hay monitoreo en vivo para el superadministrador
     await cargarAsociacion();
     await cargarAsociaciones();
     return;
