@@ -433,10 +433,12 @@ function renderInforme() {
   pintarQR();
 }
 
-// Enlace público del informe. Siempre la dirección pública: los padres no pueden abrir localhost.
-const URL_PUBLICA = "https://apfcobros.netlify.app";
+// Enlace público del informe: el mismo dominio desde el que se abre el dashboard.
+// Solo en localhost (pruebas) se usa el dominio público fijo, porque los padres no pueden abrir localhost.
+const URL_PUBLICA_PRUEBAS = "https://primal-aqua-chinchilla-23.hostingersite.com";
 function urlInformePublico() {
-  return `${URL_PUBLICA}/informe/?t=${state.asociacion?.token_informe}`;
+  const base = location.hostname === "localhost" ? URL_PUBLICA_PRUEBAS : location.origin;
+  return `${base}/informe/?t=${state.asociacion?.token_informe}`;
 }
 
 function pintarQR() {
