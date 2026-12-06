@@ -9,6 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="recibo.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -49,6 +50,8 @@
       <button class="tab" data-tab="arqueo">Arqueo de caja</button>
       <button class="tab" data-tab="desglose">Desglose por rubro</button>
       <button class="tab" data-tab="seguro">Reporte de seguro</button>
+      <button class="tab" data-tab="historial">Historial</button>
+      <button class="tab" data-tab="informe">Informe general</button>
       <button class="tab" id="tab-btn-cajeros" data-tab="cajeros">Cajeros</button>
       <button class="tab hidden" id="tab-btn-precios" data-tab="precios">Precios y rubros</button>
       <button class="tab hidden" id="tab-btn-asoc" data-tab="asociaciones">Asociaciones</button>
@@ -79,7 +82,9 @@
         <div class="filters">
           <label>Fecha <input type="date" id="arq-fecha"></label>
           <label>Cajero <select id="arq-cajero"></select></label>
+          <button id="arq-pdf" class="btn primary">Descargar arqueo en PDF</button>
         </div>
+        <p id="arq-msg" class="msg"></p>
         <h2>Rubros</h2>
         <div class="table-wrap">
           <table>
@@ -118,6 +123,7 @@
     <section id="tab-seguro" class="tabpanel hidden">
       <div class="card">
         <div class="filters">
+          <label>Buscar <input id="seg-buscar" placeholder="Nombre, apellido, cédula o grado" style="min-width:260px"></label>
           <span id="seg-count" class="muted"></span>
           <button id="seg-excel" class="btn ghost">Excel</button>
           <button id="seg-pdf" class="btn primary">PDF</button>
@@ -125,7 +131,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Nombres</th><th>Apellidos</th><th>Cédula</th><th>Grado</th><th class="num">Edad</th><th>Fecha de pago</th></tr>
+              <tr><th>Nombres</th><th>Apellidos</th><th>Cédula</th><th>Grado</th><th class="num">Edad</th><th>Fecha de nacimiento</th><th>Fecha de pago</th><th class="num">Monto</th></tr>
             </thead>
             <tbody id="seg-tabla"></tbody>
           </table>
@@ -141,6 +147,14 @@
           <label>Logo (PNG o JPG) <input id="ma-logo" type="file" accept="image/png,image/jpeg"></label>
           <button class="btn primary" type="submit">Guardar</button>
         </form>
+        <h2>Firmas para el informe general</h2>
+        <form id="ma-firmas-form" class="filters">
+          <label>Presidente(a) — nombre <input id="ma-pres-nombre" style="min-width:220px"></label>
+          <label>Firma del presidente(a) <input id="ma-pres-firma" type="file" accept="image/png,image/jpeg"></label>
+          <label>Tesorero(a) — nombre <input id="ma-tes-nombre" style="min-width:220px"></label>
+          <label>Firma del tesorero(a) <input id="ma-tes-firma" type="file" accept="image/png,image/jpeg"></label>
+          <button class="btn primary" type="submit">Guardar firmas</button>
+        </form>
         <p id="ma-msg" class="msg"></p>
       </div>
       <div class="card">
@@ -155,7 +169,7 @@
         <h2>Usuarios</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Nombre</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
+            <thead><tr><th>Nombre</th><th>Rol</th><th>Estado</th><th>Firma</th><th></th></tr></thead>
             <tbody id="caj-tabla"></tbody>
           </table>
         </div>
@@ -185,6 +199,49 @@
           <button class="btn primary" type="submit">Agregar rubro</button>
         </form>
         <p id="pr-msg" class="msg"></p>
+      </div>
+    </section>
+
+    <section id="tab-historial" class="tabpanel hidden">
+      <div class="card">
+        <h2>Historial de cobros</h2>
+        <div class="filters">
+          <label>Buscar por nombre o cédula del acudiente <input id="hist-buscar" placeholder="Ej.: 8-772-2232 o Cano" style="min-width:320px"></label>
+        </div>
+        <p id="hist-count" class="muted"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Fecha y hora</th><th>Cajero</th><th>Acudiente</th><th>Cédula</th><th>Rubros</th><th class="num">Total</th><th></th></tr></thead>
+            <tbody id="hist-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-informe" class="tabpanel hidden">
+      <div class="card">
+        <h2>Informe general de recaudación</h2>
+        <p class="muted">Montos brutos de todos los rubros cobrados, de todas las fechas. No incluye cobros anulados.</p>
+        <div class="filters">
+          <button id="inf-pdf" class="btn primary">Descargar informe en PDF</button>
+        </div>
+        <h2>Código QR para los padres de familia</h2>
+        <p class="muted">Los padres escanean el código y ven este informe en su celular, actualizado en tiempo real. Solo muestra totales por rubro, sin nombres.</p>
+        <div class="filters" style="align-items:center">
+          <canvas id="qr-canvas" style="border:1px solid #e2e0d8;border-radius:8px;background:#fff"></canvas>
+          <div>
+            <p><a id="qr-link" href="#" target="_blank" rel="noopener">Abrir enlace</a></p>
+            <button id="qr-regen" class="btn ghost">Cambiar enlace (invalida el QR anterior)</button>
+          </div>
+        </div>
+        <p id="inf-msg" class="msg"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rubro</th><th class="num">Cobros</th><th class="num">Monto bruto</th></tr></thead>
+            <tbody id="inf-tabla"></tbody>
+            <tfoot><tr><th>Total recaudado</th><th class="num" id="inf-cantidad"></th><th class="num" id="inf-total">$0.00</th></tr></tfoot>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -220,6 +277,6 @@
   </main>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>

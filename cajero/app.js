@@ -249,7 +249,7 @@ function mostrarApp() {
 }
 
 async function validarPerfil(user) {
-  const { data, error } = await S.sb.from("usuarios").select("nombre,rol,activo,asociacion_id").eq("id", user.id).maybeSingle();
+  const { data, error } = await S.sb.from("usuarios").select("nombre,rol,activo,asociacion_id,firma_url").eq("id", user.id).maybeSingle();
   if (error || !data || !data.activo || !["cajero", "admin"].includes(data.rol)) return null;
   save(K.perfil, data);
   return data;
@@ -599,6 +599,7 @@ function confirmarCobro() {
   encolar("transaccion", t);
 
   S.ultimo = {
+    firma_url: S.perfil?.firma_url || null,
     asociacion: S.asociacion ? { nombre: S.asociacion.nombre, logo_url: S.asociacion.logo_url } : null,
     numero: t.id.slice(0, 8).toUpperCase(),
     fecha: new Date(t.fecha_hora).toLocaleString("es-PA"),
@@ -635,7 +636,7 @@ async function logoDataUrl(url = LOGO_DEFECTO) {
   return LOGOS.get(url);
 }
 
-function dibujarMitad(doc, r, logo, y0, copia) {
+function dibujarMitad(doc, r, logo, y0, copia, firma) {
   const L = 40, R = 572;
   doc.addImage(logo, "PNG", L, y0 + 14, 68, 68);
 
@@ -682,6 +683,7 @@ function dibujarMitad(doc, r, logo, y0, copia) {
 
   doc.setFontSize(9);
   doc.setFont("helvetica", "normal");
+  if (firma) doc.addImage(firma, firma.startsWith("data:image/jpeg") ? "JPEG" : "PNG", L, y0 + 296, 160, 50);
   doc.line(L, y0 + 350, L + 200, y0 + 350);
   doc.text("Firma del cajero", L, y0 + 364);
 }
@@ -690,14 +692,15 @@ async function generarPdf(r) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "pt", format: "letter" }); // 612 x 792 pt
   const logo = await logoDataUrl(r.asociacion?.logo_url || LOGO_DEFECTO);
-  dibujarMitad(doc, r, logo, 0, "Copia Padre de Familia");
+  const firma = r.firma_url ? await logoDataUrl(r.firma_url) : null;
+  dibujarMitad(doc, r, logo, 0, "Copia Padre de Familia", firma);
   doc.setDrawColor(120);
   doc.setLineDashPattern([5, 4], 0);
   doc.line(30, 396, 582, 396);
   doc.setLineDashPattern([], 0);
   doc.setFontSize(7);
   doc.text("- - - - - - - - corte - - - - - - - -", 260, 392);
-  dibujarMitad(doc, r, logo, 396, "Copia Archivo APF");
+  dibujarMitad(doc, r, logo, 396, "Copia Archivo APF", firma);
   return doc;
 }
 

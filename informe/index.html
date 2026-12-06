@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Informe general de recaudación</title>
+  <link rel="icon" href="../assets/logo-apf-de-cobros.png">
+  <link rel="stylesheet" href="../dashboard/styles.css">
+  <style>
+    .wrap { max-width: 720px; margin: 0 auto; padding: 16px; }
+    .cab { text-align: center; }
+    .cab img { height: 110px; max-width: 70%; }
+    .total { font-size: 2rem; color: var(--verde); font-weight: 700; }
+    .estado { font-size: .85rem; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="card cab">
+      <img id="logo" src="../assets/logo-apf-de-cobros.png" alt="Logo">
+      <h1 id="nombre">Informe general de recaudación</h1>
+      <p class="muted">Montos recaudados de todos los rubros, de todas las fechas</p>
+      <p class="muted">Total recaudado</p>
+      <p class="total" id="total">—</p>
+      <p class="estado" id="estado">Cargando…</p>
+    </section>
+
+    <section class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Rubro</th><th class="num">Cobros</th><th class="num">Monto</th></tr></thead>
+          <tbody id="tabla"></tbody>
+          <tfoot><tr><th>Total</th><th class="num" id="cobros"></th><th class="num" id="total2"></th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="../dashboard/config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

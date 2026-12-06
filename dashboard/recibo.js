@@ -14,7 +14,7 @@ async function _cargarLogo(url) {
   return _logos.get(url);
 }
 
-function _dibujarMitad(doc, r, logo, y0, copia) {
+function _dibujarMitad(doc, r, logo, y0, copia, firma) {
   const L = 40, R = 572;
   doc.addImage(logo, "PNG", L, y0 + 14, 68, 68);
 
@@ -61,6 +61,7 @@ function _dibujarMitad(doc, r, logo, y0, copia) {
 
   doc.setFontSize(9);
   doc.setFont("helvetica", "normal");
+  if (firma) doc.addImage(firma, firma.startsWith("data:image/jpeg") ? "JPEG" : "PNG", L, y0 + 296, 160, 50);
   doc.line(L, y0 + 350, L + 200, y0 + 350);
   doc.text("Firma del cajero", L, y0 + 364);
 }
@@ -69,13 +70,14 @@ window.generarReciboPdf = async function (r, logoUrl = "../assets/logo-apf-de-co
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: "pt", format: "letter" });
   const logo = await _cargarLogo(r.asociacion?.logo_url || logoUrl);
-  _dibujarMitad(doc, r, logo, 0, "Copia Padre de Familia");
+  const firma = r.firma_url ? await _cargarLogo(r.firma_url) : null;
+  _dibujarMitad(doc, r, logo, 0, "Copia Padre de Familia", firma);
   doc.setDrawColor(120);
   doc.setLineDashPattern([5, 4], 0);
   doc.line(30, 396, 582, 396);
   doc.setLineDashPattern([], 0);
   doc.setFontSize(7);
   doc.text("- - - - - - - - corte - - - - - - - -", 260, 392);
-  _dibujarMitad(doc, r, logo, 396, "Copia Archivo APF");
+  _dibujarMitad(doc, r, logo, 396, "Copia Archivo APF", firma);
   return doc;
 };

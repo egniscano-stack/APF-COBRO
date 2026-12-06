@@ -4,7 +4,8 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("TU-PROYECTO");
 
-const state = { feed: [], arqueo: [], seguro: [], usuarios: [], precios: [], userId: null, sb: null, demoFull: [], demoCounter: 0 };
+const state = { feed: [], historial: [], arqueo: [], seguro: [], usuarios: [], precios: [], userId: null, sb: null, demoFull: [], demoCounter: 0 };
+const SEL_TX = "id,fecha_hora,total,cajero_id,acudiente_id,anulada,motivo_anulacion,usuarios!cajero_id(nombre),acudientes(cedula,nombres,apellidos),detalles_transaccion(rubro_nombre,monto,estudiantes(nombres,apellidos))";
 
 // ---------- utilidades ----------
 const $ = (sel) => document.querySelector(sel);
@@ -131,19 +132,8 @@ function iniciarDemo() {
 }
 
 // ---------- datos reales (Supabase) ----------
-async function cargarReal() {
-  const sb = state.sb;
-  const [tx, ar, se] = await Promise.all([
-    sb.from("transacciones")
-      .select("id,fecha_hora,total,cajero_id,acudiente_id,anulada,motivo_anulacion,usuarios!cajero_id(nombre),acudientes(cedula,nombres,apellidos),detalles_transaccion(rubro_nombre,monto,estudiantes(nombres,apellidos))")
-      .order("fecha_hora", { ascending: false })
-      .limit(300),
-    sb.from("v_arqueo_caja").select("*"),
-    sb.from("v_reporte_seguro").select("*").order("fecha_hora", { ascending: false }),
-  ]);
-  for (const r of [tx, ar, se]) if (r.error) throw r.error;
-
-  state.feed = tx.data.map((t) => ({
+function mapTransaccion(t) {
+  return {
     id: t.id,
     fecha_hora: t.fecha_hora,
     total: Number(t.total),
@@ -159,7 +149,22 @@ async function cargarReal() {
       monto: Number(d.monto),
       estudiante: d.estudiantes ? `${d.estudiantes.nombres} ${d.estudiantes.apellidos}` : null,
     })),
-  }));
+  };
+}
+
+async function cargarReal() {
+  const sb = state.sb;
+  const [tx, ar, se] = await Promise.all([
+    sb.from("transacciones")
+      .select(SEL_TX)
+      .order("fecha_hora", { ascending: false })
+      .limit(300),
+    sb.from("v_arqueo_caja").select("*"),
+    sb.from("v_reporte_seguro").select("*").order("fecha_hora", { ascending: false }),
+  ]);
+  for (const r of [tx, ar, se]) if (r.error) throw r.error;
+
+  state.feed = tx.data.map(mapTransaccion);
   state.arqueo = ar.data.map((r) => ({ ...r, total_rubro: Number(r.total_rubro), cantidad: Number(r.cantidad) }));
   state.seguro = se.data.map((r) => ({ ...r, monto: Number(r.monto) }));
 }
@@ -171,6 +176,7 @@ function renderAll(flash = false) {
   renderArqueo();
   renderDesglose();
   renderSeguro();
+  renderInforme();
 }
 
 function renderStats() {
@@ -227,10 +233,12 @@ async function anularCobro(id) {
 }
 
 function reciboDeTransaccion(t) {
+  const cajero = state.usuarios.find((u) => u.id === t.cajero_id);
   return {
     numero: t.id.slice(0, 8).toUpperCase(),
     fecha: new Date(t.fecha_hora).toLocaleString("es-PA"),
     cajero: t.cajero,
+    firma_url: cajero?.firma_url || null,
     acudiente: t.acudiente,
     cedulaAcudiente: t.cedula,
     asociacion: state.asociacion ? { nombre: state.asociacion.nombre, logo_url: state.asociacion.logo_url } : null,
@@ -243,7 +251,7 @@ function reciboDeTransaccion(t) {
 }
 
 async function imprimirFactura(id) {
-  const t = state.feed.find((x) => x.id === id);
+  const t = state.feed.find((x) => x.id === id) || state.historial.find((x) => x.id === id);
   if (!t || t.anulada) return;
   // Se abre la pestaña antes de generar el PDF para que el navegador no la bloquee.
   const ventana = window.open("", "_blank");
@@ -319,26 +327,40 @@ function renderDesglose() {
   $("#des-total").textContent = money(porRubro.reduce((s, r) => s + r.total, 0));
 }
 
+function segFiltrados() {
+  const termino = ($("#seg-buscar")?.value || "").trim().toLowerCase();
+  if (!termino) return state.seguro;
+  const palabras = termino.split(/\s+/);
+  return state.seguro.filter((x) => {
+    const texto = `${x.nombres} ${x.apellidos} ${x.cedula ?? ""} ${x.grado ?? ""}`.toLowerCase();
+    return palabras.every((p) => texto.includes(p));
+  });
+}
+
 function renderSeguro() {
-  $("#seg-count").textContent = `${state.seguro.length} pagos de seguro de vida`;
-  $("#seg-tabla").innerHTML = state.seguro.map((s) => `
+  const filtrados = segFiltrados();
+  $("#seg-count").textContent = filtrados.length === state.seguro.length
+    ? `${state.seguro.length} pagos de seguro de vida`
+    : `${filtrados.length} de ${state.seguro.length} pagos`;
+  $("#seg-tabla").innerHTML = filtrados.map((s) => `
     <tr>
       <td>${esc(s.nombres)}</td>
       <td>${esc(s.apellidos)}</td>
       <td>${esc(s.cedula)}</td>
       <td>${esc(s.grado)}</td>
       <td class="num">${esc(s.edad)}</td>
+      <td>${s.fecha_nacimiento ? esc(s.fecha_nacimiento) : ""}</td>
       <td>${fechaHora(s.fecha_hora)}</td>
-    </tr>`).join("") || `<tr><td colspan="6" class="muted">Aún no hay pagos de seguro.</td></tr>`;
+      <td class="num">${money(s.monto)}</td>
+    </tr>`).join("") || `<tr><td colspan="8" class="muted">Sin resultados.</td></tr>`;
 }
 
+// Excel y PDF: solo datos del estudiante (sin fecha de pago ni monto); respetan la búsqueda.
 function exportarSeguroExcel() {
-  const cab = ["Nombres", "Apellidos", "Cédula", "Grado", "Edad", "Fecha de pago", "Monto"];
-  const filas = state.seguro.map((s) => [
-    s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.edad ?? "", fechaHora(s.fecha_hora), Number(s.monto),
-  ]);
+  const cab = ["Nombres", "Apellidos", "Cédula", "Grado", "Fecha de nacimiento", "Edad"];
+  const filas = segFiltrados().map((s) => [s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.fecha_nacimiento ?? "", s.edad ?? ""]);
   const hoja = XLSX.utils.aoa_to_sheet([cab, ...filas]);
-  hoja["!cols"] = [{ wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 8 }, { wch: 18 }, { wch: 10 }];
+  hoja["!cols"] = [{ wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 8 }];
   const libro = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(libro, hoja, "Seguro de vida");
   XLSX.writeFile(libro, `seguro-vida-${todayStr()}.xlsx`);
@@ -346,6 +368,7 @@ function exportarSeguroExcel() {
 
 function exportarSeguroPdf() {
   const { jsPDF } = window.jspdf;
+  const filtrados = segFiltrados();
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "letter" });
   doc.setFont("helvetica", "bold");
   doc.setFontSize(14);
@@ -354,15 +377,246 @@ function exportarSeguroPdf() {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(90);
-  doc.text(`Asociación de Padres de Familia C.E.B.G. de Finca 4 · Generado ${new Date().toLocaleString("es-PA")} · ${state.seguro.length} estudiantes`, 40, 58);
+  doc.text(`${state.asociacion?.nombre || "Asociación"} · Generado ${new Date().toLocaleString("es-PA")} · ${filtrados.length} estudiantes`, 40, 58);
   doc.autoTable({
     startY: 70,
-    head: [["Nombres", "Apellidos", "Cédula", "Grado", "Edad", "Fecha de pago", "Monto"]],
-    body: state.seguro.map((s) => [s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.edad ?? "", fechaHora(s.fecha_hora), money(s.monto)]),
+    head: [["Nombres", "Apellidos", "Cédula", "Grado", "Fecha de nacimiento", "Edad"]],
+    body: filtrados.map((s) => [s.nombres, s.apellidos, s.cedula ?? "", s.grado, s.fecha_nacimiento ?? "", s.edad ?? ""]),
     headStyles: { fillColor: [47, 93, 58] },
     styles: { fontSize: 9 },
   });
   doc.save(`seguro-vida-${todayStr()}.pdf`);
+}
+
+// ---------- historial de cobros (búsqueda en la base) ----------
+async function buscarHistorial() {
+  const termino = ($("#hist-buscar").value || "").trim();
+  if (!termino) {
+    state.historial = [];
+    $("#hist-count").textContent = "Escribe un nombre o una cédula del acudiente para buscar.";
+    return renderHistorial();
+  }
+  if (DEMO) return;
+  let q = state.sb.from("transacciones").select(SEL_TX.replace("acudientes(", "acudientes!inner("));
+  for (const palabra of termino.replace(/[,()*%]/g, " ").split(/\s+/).filter(Boolean)) {
+    q = q.or(`cedula.ilike.*${palabra}*,nombres.ilike.*${palabra}*,apellidos.ilike.*${palabra}*`, { foreignTable: "acudientes" });
+  }
+  const { data, error } = await q.order("fecha_hora", { ascending: false }).limit(100);
+  if (error) return setMsg("#hist-count", "No se pudo buscar: " + error.message, true);
+  state.historial = data.map(mapTransaccion);
+  renderHistorial();
+}
+
+function renderHistorial() {
+  $("#hist-tabla").innerHTML = state.historial.map((t) => `
+    <tr class="${t.anulada ? "anulada" : ""}">
+      <td>${fechaHora(t.fecha_hora)}</td>
+      <td>${esc(t.cajero)}</td>
+      <td>${esc(t.acudiente)}</td>
+      <td>${esc(t.cedula)}</td>
+      <td>${[...new Set(t.detalles.map((d) => d.rubro_nombre))].map((r) => `<span class="chip">${esc(r)}</span>`).join("")}</td>
+      <td class="num">${money(t.total)}</td>
+      <td class="num">
+        ${t.anulada ? `<span class="badge-anulada" title="${esc(t.motivo)}">ANULADA</span>` : `<button class="btn ghost" data-imprimir="${esc(t.id)}">Imprimir</button>`}
+      </td>
+    </tr>`).join("");
+  if (state.historial.length) $("#hist-count").textContent = `${state.historial.length} cobros encontrados`;
+  else if ($("#hist-buscar").value.trim()) $("#hist-count").textContent = "No se encontraron cobros con esa búsqueda.";
+}
+
+// ---------- informe general ----------
+function renderInforme() {
+  const porRubro = agruparRubros(state.arqueo);
+  $("#inf-tabla").innerHTML = filasRubro(porRubro) || `<tr><td colspan="3" class="muted">Sin cobros registrados.</td></tr>`;
+  $("#inf-cantidad").textContent = porRubro.reduce((s, r) => s + r.cantidad, 0);
+  $("#inf-total").textContent = money(porRubro.reduce((s, r) => s + r.total, 0));
+  pintarQR();
+}
+
+// Enlace público del informe. En localhost el QR apunta al mismo servidor para pruebas.
+function urlInformePublico() {
+  const base = location.hostname === "localhost" ? location.origin : "https://apfcobros.netlify.app";
+  return `${base}/informe/?t=${state.asociacion?.token_informe}`;
+}
+
+function pintarQR() {
+  if (DEMO || !state.asociacion?.token_informe || !window.QRCode) return;
+  const url = urlInformePublico();
+  QRCode.toCanvas($("#qr-canvas"), url, { width: 200, margin: 1 }, (err) => {
+    if (err) console.error(err);
+  });
+  $("#qr-link").href = url;
+  $("#qr-link").textContent = url;
+}
+
+async function regenerarEnlace() {
+  if (!confirm("¿Cambiar el enlace? El QR anterior dejará de funcionar y tendrás que compartir el nuevo.")) return;
+  const { error } = await state.sb.from("asociaciones").update({ token_informe: crypto.randomUUID() }).eq("id", state.asociacionId);
+  if (error) return setMsg("#inf-msg", "No se pudo cambiar: " + error.message, true);
+  await cargarAsociacion();
+  setMsg("#inf-msg", "Enlace cambiado. Imprime o comparte el QR nuevo.");
+}
+
+// PDF del informe general (solo dashboard del administrador): logo, datos y firmas del presidente y tesorero.
+async function descargarInformePdf() {
+  const { jsPDF } = window.jspdf;
+  const a = state.asociacion || {};
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const porRubro = agruparRubros(state.arqueo);
+  const total = porRubro.reduce((s, r) => s + r.total, 0);
+
+  try {
+    const logo = await _cargarLogo(a.logo_url || LOGO_DEFECTO);
+    doc.addImage(logo, "PNG", 40, 30, 70, 70);
+  } catch (err) { console.warn("logo no disponible", err); }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(47, 93, 58);
+  doc.text((a.nombre || NOMBRE_DEFECTO).toUpperCase(), 124, 52, { maxWidth: 440 });
+  doc.setFontSize(11);
+  doc.text("Informe general de recaudación", 124, 72);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90);
+  doc.text(`Todas las fechas · Generado ${new Date().toLocaleString("es-PA")} · Cobros anulados excluidos`, 124, 88);
+
+  doc.autoTable({
+    startY: 120,
+    head: [[{ content: "Rubro", styles: { halign: "left" } }, { content: "Cobros", styles: { halign: "right" } }, { content: "Monto bruto", styles: { halign: "right" } }]],
+    body: porRubro.map((r) => [r.nombre, String(r.cantidad), money(r.total)]),
+    foot: [[{ content: "Total recaudado", colSpan: 2, styles: { halign: "left" } }, { content: money(total), styles: { halign: "right" } }]],
+    headStyles: { fillColor: [47, 93, 58] },
+    footStyles: { fillColor: [240, 236, 220], textColor: [47, 93, 58], fontStyle: "bold" },
+    styles: { fontSize: 10 },
+    columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
+  });
+
+  // Firmas al pie de la página
+  const y = 560;
+  const firmar = async (url, nombre, cargo, x) => {
+    if (url) {
+      try {
+        const img = await _cargarLogo(url);
+        doc.addImage(img, img.startsWith("data:image/jpeg") ? "JPEG" : "PNG", x + 20, y - 62, 170, 56);
+      } catch (err) { console.warn("firma no disponible", err); }
+    }
+    doc.setDrawColor(90);
+    doc.line(x, y, x + 210, y);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(40);
+    doc.text(nombre || "________________________", x + 105, y + 16, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.text(cargo, x + 105, y + 30, { align: "center" });
+  };
+  await firmar(a.presidente_firma_url, a.presidente_nombre, "Presidente(a) de la Asociación", 60);
+  await firmar(a.tesorero_firma_url, a.tesorero_nombre, "Tesorero(a) de la Asociación", 340);
+
+  doc.save(`informe-general-${todayStr()}.pdf`);
+}
+
+// PDF del arqueo de caja (solo dashboard del administrador): fecha y cajero del filtro actual, con la firma del cajero.
+async function descargarArqueoPdf() {
+  const { jsPDF } = window.jspdf;
+  const fecha = $("#arq-fecha").value || todayStr();
+  const cid = $("#arq-cajero").value;
+  const filas = state.arqueo.filter((r) => r.fecha === fecha && (!cid || r.cajero_id === cid));
+  if (!filas.length) return setMsg("#arq-msg", "No hay cobros para esa fecha y cajero.", true);
+
+  const porRubro = agruparRubros(filas);
+  const total = porRubro.reduce((s, r) => s + r.total, 0);
+  const cajero = state.usuarios.find((u) => u.id === cid);
+  const a = state.asociacion || {};
+  const [anio, mes, dia] = fecha.split("-");
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+
+  try {
+    const logo = await _cargarLogo(a.logo_url || LOGO_DEFECTO);
+    doc.addImage(logo, "PNG", 40, 30, 70, 70);
+  } catch (err) { console.warn("logo no disponible", err); }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(47, 93, 58);
+  doc.text((a.nombre || NOMBRE_DEFECTO).toUpperCase(), 124, 52, { maxWidth: 440 });
+  doc.setFontSize(11);
+  doc.text("Arqueo de caja", 124, 72);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90);
+  doc.text(`Fecha: ${dia}/${mes}/${anio} · Cajero: ${cajero ? cajero.nombre : "Todos los cajeros"} · Generado ${new Date().toLocaleString("es-PA")}`, 124, 88);
+
+  doc.autoTable({
+    startY: 120,
+    head: [[{ content: "Rubro", styles: { halign: "left" } }, { content: "Cobros", styles: { halign: "right" } }, { content: "Monto", styles: { halign: "right" } }]],
+    body: porRubro.map((r) => [r.nombre, String(r.cantidad), money(r.total)]),
+    foot: [[{ content: "Efectivo a entregar", colSpan: 2, styles: { halign: "left" } }, { content: money(total), styles: { halign: "right" } }]],
+    headStyles: { fillColor: [47, 93, 58] },
+    footStyles: { fillColor: [240, 236, 220], textColor: [47, 93, 58], fontStyle: "bold" },
+    styles: { fontSize: 10 },
+    columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
+  });
+
+  // Firma del cajero al pie
+  const y = 560;
+  const x = 60;
+  let aviso = "";
+  if (!cajero) {
+    aviso = "PDF sin firma: elige un cajero en el filtro para incluir su firma.";
+  } else if (!cajero.firma_url) {
+    aviso = `PDF sin firma: ${cajero.nombre} no tiene firma cargada. Súbela en la pestaña Cajeros.`;
+  } else {
+    try {
+      const img = await _cargarLogo(cajero.firma_url);
+      doc.addImage(img, img.startsWith("data:image/jpeg") ? "JPEG" : "PNG", x + 20, y - 62, 170, 56);
+    } catch (err) {
+      console.warn("firma no disponible", err);
+      aviso = "No se pudo cargar la firma del cajero. Revisa la conexión y vuelve a intentar.";
+    }
+  }
+  doc.setDrawColor(90);
+  doc.line(x, y, x + 210, y);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(40);
+  doc.text(cajero ? cajero.nombre : "________________________", x + 105, y + 16, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.text("Firma del cajero", x + 105, y + 30, { align: "center" });
+
+  doc.save(`arqueo-${fecha}${cajero ? "-" + cajero.nombre.replace(/\s+/g, "-") : ""}.pdf`);
+  if (aviso) setMsg("#arq-msg", aviso, true);
+  else setMsg("#arq-msg", "PDF generado con la firma del cajero.");
+}
+
+// Nombres y firmas del presidente y tesorero (los carga el administrador de la asociación)
+async function subirFirmaDirectiva(archivo, cargo) {
+  const ruta = `${state.asociacionId}/${cargo}.png`;
+  const { error } = await state.sb.storage.from("firmas").upload(ruta, archivo, { upsert: true, contentType: archivo.type });
+  if (error) throw error;
+  return `${state.sb.storage.from("firmas").getPublicUrl(ruta).data.publicUrl}?v=${Date.now()}`;
+}
+
+async function guardarFirmasAsociacion(e) {
+  e.preventDefault();
+  try {
+    const cambios = {
+      presidente_nombre: $("#ma-pres-nombre").value.trim() || null,
+      tesorero_nombre: $("#ma-tes-nombre").value.trim() || null,
+    };
+    const fp = $("#ma-pres-firma").files[0];
+    const ft = $("#ma-tes-firma").files[0];
+    if (fp) cambios.presidente_firma_url = await subirFirmaDirectiva(fp, "presidente");
+    if (ft) cambios.tesorero_firma_url = await subirFirmaDirectiva(ft, "tesorero");
+    const { error } = await state.sb.from("asociaciones").update(cambios).eq("id", state.asociacionId);
+    if (error) throw error;
+    await cargarAsociacion();
+    setMsg("#ma-msg", "Firmas guardadas. Aparecerán en el informe general en PDF.");
+  } catch (err) {
+    setMsg("#ma-msg", "No se pudieron guardar las firmas: " + (err.message || err), true);
+  }
 }
 
 // ---------- precios y rubros de la asociación ----------
@@ -434,12 +688,19 @@ function pintarAsociacion() {
   const a = state.asociacion;
   $("#nombre-asoc").textContent = a?.nombre || NOMBRE_DEFECTO;
   $("#logo-asoc").src = a?.logo_url || LOGO_DEFECTO;
-  if (a) $("#ma-nombre").value = a.nombre;
+  if (a) {
+    $("#ma-nombre").value = a.nombre;
+    $("#ma-pres-nombre").value = a.presidente_nombre || "";
+    $("#ma-tes-nombre").value = a.tesorero_nombre || "";
+  }
+  pintarQR();
 }
 
 async function cargarAsociacion() {
   if (!state.asociacionId) return;
-  const { data, error } = await state.sb.from("asociaciones").select("id,nombre,logo_url").eq("id", state.asociacionId).maybeSingle();
+  const { data, error } = await state.sb.from("asociaciones")
+    .select("id,nombre,logo_url,token_informe,presidente_nombre,presidente_firma_url,tesorero_nombre,tesorero_firma_url")
+    .eq("id", state.asociacionId).maybeSingle();
   if (!error && data) state.asociacion = data;
   pintarAsociacion();
 }
@@ -612,7 +873,7 @@ async function iniciarReal() {
 
 // ---------- gestión de cajeros ----------
 async function cargarUsuarios() {
-  const { data, error } = await state.sb.from("usuarios").select("id,nombre,rol,activo").order("nombre");
+  const { data, error } = await state.sb.from("usuarios").select("id,nombre,rol,activo,firma_url").order("nombre");
   if (error) throw error;
   state.usuarios = data;
 }
@@ -626,20 +887,26 @@ function setCajMsg(texto, err = false) {
 function renderCajeros() {
   const tb = $("#caj-tabla");
   if (DEMO) {
-    tb.innerHTML = `<tr><td colspan="4" class="muted">Disponible cuando el dashboard esté conectado a Supabase.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="5" class="muted">Disponible cuando el dashboard esté conectado a Supabase.</td></tr>`;
     return;
   }
   tb.innerHTML = state.usuarios.map((u) => {
     const accion = u.id === state.userId
       ? `<span class="muted">Tú</span>`
       : `<button class="btn ghost" data-toggle="${esc(u.id)}" data-activo="${u.activo}">${u.activo ? "Desactivar" : "Activar"}</button>`;
+    const firma = u.rol !== "cajero"
+      ? `<span class="muted">—</span>`
+      : `${u.firma_url ? `<img src="${esc(u.firma_url)}" alt="Firma" style="height:36px;vertical-align:middle;margin-right:6px">` : `<span class="muted">Sin firma</span>`}
+         <input type="file" accept="image/png,image/jpeg" data-firma-input="${esc(u.id)}" style="width:150px;min-width:0">
+         <button class="btn ghost" data-firma-de="${esc(u.id)}">Subir firma</button>`;
     return `<tr>
       <td>${esc(u.nombre)}</td>
       <td>${esc(u.rol)}</td>
       <td>${u.activo ? "Activo" : "Inactivo"}</td>
+      <td>${firma}</td>
       <td class="num">${accion}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="4" class="muted">Sin usuarios.</td></tr>`;
+  }).join("") || `<tr><td colspan="5" class="muted">Sin usuarios.</td></tr>`;
 }
 
 async function crearCajero(e) {
@@ -728,3 +995,43 @@ if (DEMO) {
     mostrarLogin("No se pudo conectar con Supabase: " + (err?.message || err) + ". Revisa dashboard/config.js.");
   });
 }
+
+// ---------- eventos: búsquedas, historial, informe y firmas ----------
+$("#seg-buscar").addEventListener("input", renderSeguro);
+$("#arq-pdf").addEventListener("click", () => descargarArqueoPdf().catch((err) => setMsg("#arq-msg", "No se pudo generar el PDF: " + err.message, true)));
+$("#inf-pdf").addEventListener("click", () => descargarInformePdf().catch((err) => setMsg("#inf-msg", "No se pudo generar el PDF: " + err.message, true)));
+$("#qr-regen").addEventListener("click", regenerarEnlace);
+$("#ma-firmas-form").addEventListener("submit", guardarFirmasAsociacion);
+
+let _tempHistorial = null;
+$("#hist-buscar").addEventListener("input", () => {
+  clearTimeout(_tempHistorial);
+  _tempHistorial = setTimeout(buscarHistorial, 350);
+});
+$("#hist-tabla").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-imprimir]");
+  if (b) imprimirFactura(b.dataset.imprimir);
+});
+
+// Firma del cajero: la sube el administrador y sale en las facturas que imprime ese cajero.
+async function subirFirma(idCajero) {
+  const archivo = document.querySelector(`[data-firma-input="${idCajero}"]`)?.files[0];
+  if (!archivo) return setCajMsg("Elige primero la imagen de la firma.", true);
+  try {
+    const ruta = `${state.asociacionId}/${idCajero}.png`;
+    const { error: e1 } = await state.sb.storage.from("firmas").upload(ruta, archivo, { upsert: true, contentType: archivo.type });
+    if (e1) throw e1;
+    const { data } = state.sb.storage.from("firmas").getPublicUrl(ruta);
+    const { error: e2 } = await state.sb.from("usuarios").update({ firma_url: `${data.publicUrl}?v=${Date.now()}` }).eq("id", idCajero);
+    if (e2) throw e2;
+    await cargarUsuarios();
+    renderCajeros();
+    setCajMsg("Firma guardada. Las facturas nuevas de este cajero la mostrarán.");
+  } catch (err) {
+    setCajMsg("No se pudo subir la firma: " + (err.message || err), true);
+  }
+}
+$("#caj-tabla").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-firma-de]");
+  if (b) subirFirma(b.dataset.firmaDe);
+});
