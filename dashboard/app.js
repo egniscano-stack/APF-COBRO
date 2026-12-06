@@ -433,10 +433,10 @@ function renderInforme() {
   pintarQR();
 }
 
-// Enlace público del informe. En localhost el QR apunta al mismo servidor para pruebas.
+// Enlace público del informe. Siempre la dirección pública: los padres no pueden abrir localhost.
+const URL_PUBLICA = "https://apfcobros.netlify.app";
 function urlInformePublico() {
-  const base = location.hostname === "localhost" ? location.origin : "https://apfcobros.netlify.app";
-  return `${base}/informe/?t=${state.asociacion?.token_informe}`;
+  return `${URL_PUBLICA}/informe/?t=${state.asociacion?.token_informe}`;
 }
 
 function pintarQR() {
@@ -447,6 +447,39 @@ function pintarQR() {
   });
   $("#qr-link").href = url;
   $("#qr-link").textContent = url;
+}
+
+// QR en alta resolución (para imprimir o enviar)
+async function qrPng() {
+  return QRCode.toDataURL(urlInformePublico(), { width: 600, margin: 2 });
+}
+
+async function descargarQR() {
+  if (!window.QRCode) return setMsg("#inf-msg", "El generador de QR no cargó. Revisa la conexión.", true);
+  const a = document.createElement("a");
+  a.href = await qrPng();
+  a.download = `qr-informe-${state.asociacion?.nombre ? state.asociacion.nombre.replace(/\s+/g, "-").slice(0, 40) : "asociacion"}.png`;
+  a.click();
+}
+
+// En el celular comparte la imagen del QR con WhatsApp; en la computadora descarga el PNG y abre WhatsApp con el enlace.
+async function enviarQRWhatsapp() {
+  if (!window.QRCode) return setMsg("#inf-msg", "El generador de QR no cargó. Revisa la conexión.", true);
+  const url = urlInformePublico();
+  const texto = `Informe general de recaudación de ${state.asociacion?.nombre || "la asociación"}: ${url}`;
+  const blob = await (await fetch(await qrPng())).blob();
+  const archivo = new File([blob], "qr-informe.png", { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+    try {
+      await navigator.share({ files: [archivo], text: texto, title: "Informe general" });
+      return;
+    } catch (err) {
+      if (err.name === "AbortError") return;
+    }
+  }
+  await descargarQR();
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank");
+  setMsg("#inf-msg", "Se descargó el QR. Adjúntalo en WhatsApp junto con el enlace que se abrió.");
 }
 
 async function regenerarEnlace() {
@@ -1001,6 +1034,8 @@ $("#seg-buscar").addEventListener("input", renderSeguro);
 $("#arq-pdf").addEventListener("click", () => descargarArqueoPdf().catch((err) => setMsg("#arq-msg", "No se pudo generar el PDF: " + err.message, true)));
 $("#inf-pdf").addEventListener("click", () => descargarInformePdf().catch((err) => setMsg("#inf-msg", "No se pudo generar el PDF: " + err.message, true)));
 $("#qr-regen").addEventListener("click", regenerarEnlace);
+$("#qr-descargar").addEventListener("click", descargarQR);
+$("#qr-whatsapp").addEventListener("click", enviarQRWhatsapp);
 $("#ma-firmas-form").addEventListener("submit", guardarFirmasAsociacion);
 
 let _tempHistorial = null;
