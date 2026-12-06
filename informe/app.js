@@ -33,5 +33,25 @@ async function main() {
   }
   await actualizar();
   setInterval(actualizar, 10000);
+
+  // Consulta de seguro por cédula: solo muestra nombre y estado.
+  $("#buscar-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cedula = $("#cedula").value.trim();
+    const cont = $("#resultado");
+    if (!cedula) return;
+    cont.innerHTML = `<p class="muted">Buscando…</p>`;
+    const { data, error } = await sb.rpc("estado_seguro_publico", { p_token: token, p_cedula: cedula });
+    if (error) return (cont.innerHTML = `<p class="muted">No se pudo consultar. Intenta de nuevo.</p>`);
+    if (!data) return (cont.innerHTML = `<p class="muted">Este enlace ya no está activo.</p>`);
+    if (!data.encontrado) {
+      return (cont.innerHTML = `<div class="resultado neutro"><div class="icono">🔎</div><div class="estado-txt">No encontrado</div><div>No hay un estudiante registrado con esa cédula. Revisa el número o consulta en la asociación.</div></div>`);
+    }
+    if (data.asegurado) {
+      cont.innerHTML = `<div class="resultado asegurado"><div class="icono">✅</div><div class="estado-txt">ASEGURADO</div><div class="nombre">${esc(data.nombre)}</div><div class="muted">Seguro de vida pagado este año</div></div>`;
+    } else {
+      cont.innerHTML = `<div class="resultado no-asegurado"><div class="icono">❌</div><div class="estado-txt">NO ASEGURADO</div><div class="nombre">${esc(data.nombre)}</div><div>No tiene el seguro de vida pagado este año. Acércate a la asociación.</div></div>`;
+    }
+  });
 }
 main();

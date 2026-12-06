@@ -12,6 +12,15 @@
     .cab img { height: 110px; max-width: 70%; }
     .total { font-size: 2rem; color: var(--verde); font-weight: 700; }
     .estado { font-size: .85rem; color: var(--muted); text-align: center; }
+    .buscar { display: flex; gap: 8px; flex-wrap: wrap; }
+    .buscar input { flex: 1; min-width: 200px; }
+    .resultado { text-align: center; padding: 16px; border-radius: 12px; margin-top: 12px; }
+    .resultado .icono { font-size: 3rem; line-height: 1; }
+    .resultado .estado-txt { font-size: 1.5rem; font-weight: 700; margin: 6px 0; }
+    .resultado .nombre { font-size: 1.1rem; }
+    .asegurado { background: #e3f4e7; color: #1d6b32; }
+    .no-asegurado { background: #fbe3e3; color: #8a1c1c; }
+    .neutro { background: #f3f1ea; color: #555; }
   </style>
 </head>
 <body>
@@ -33,6 +42,15 @@
           <tfoot><tr><th>Total</th><th class="num" id="cobros"></th><th class="num" id="total2"></th></tr></tfoot>
         </table>
       </div>
+    </section>
+    <section class="card">
+      <h2>¿Mi estudiante está asegurado?</h2>
+      <p class="muted">Escribe la cédula del estudiante para verificar su seguro de vida de este año.</p>
+      <form id="buscar-form" class="buscar">
+        <input id="cedula" placeholder="Ej.: 8-772-2232" autocomplete="off" required>
+        <button class="btn primary" type="submit">Buscar</button>
+      </form>
+      <div id="resultado"></div>
     </section>
   </main>
 
