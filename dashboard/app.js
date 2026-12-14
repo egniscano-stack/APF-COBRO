@@ -250,13 +250,24 @@ function reciboDeTransaccion(t) {
   };
 }
 
+// Todos los estudiantes del acudiente (pague o no el seguro), con grado.
+async function estudiantesDeAcudiente(idAcudiente) {
+  if (!idAcudiente || DEMO) return [];
+  const { data, error } = await state.sb.from("estudiantes")
+    .select("nombres,apellidos,grado").eq("acudiente_id", idAcudiente).order("nombres");
+  if (error) throw error;
+  return data.map((e) => ({ nombre: `${e.nombres} ${e.apellidos}`, grado: e.grado }));
+}
+
 async function imprimirFactura(id) {
   const t = state.feed.find((x) => x.id === id) || state.historial.find((x) => x.id === id);
   if (!t || t.anulada) return;
   // Se abre la pestaña antes de generar el PDF para que el navegador no la bloquee.
   const ventana = window.open("", "_blank");
   try {
-    const doc = await window.generarReciboPdf(reciboDeTransaccion(t));
+    const recibo = reciboDeTransaccion(t);
+    recibo.estudiantes = await estudiantesDeAcudiente(t.acudiente_id);
+    const doc = await window.generarReciboPdf(recibo);
     ventana.location = doc.output("bloburl");
   } catch (err) {
     console.error(err);

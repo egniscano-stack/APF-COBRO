@@ -40,7 +40,37 @@ function _dibujarMitad(doc, r, logo, y0, copia, firma) {
   doc.text(`Acudiente: ${r.acudiente}`, L, y0 + 102);
   doc.text(`Cédula: ${r.cedulaAcudiente || "—"}`, L, y0 + 116);
 
-  let y = y0 + 140;
+  // Estudiantes del acudiente (todos, pague o no el seguro): nombre (grado).
+  // Con 5 o más se acomodan en columnas horizontales dentro de los márgenes de la hoja.
+  let y = y0 + 130;
+  const ests = r.estudiantes || [];
+  if (ests.length) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text("Estudiantes:", L, y);
+    doc.setFont("helvetica", "normal");
+    const etiquetas = ests.map((e) => `${e.nombre} (${e.grado})`);
+    if (ests.length < 5) {
+      const lineas = doc.splitTextToSize(etiquetas.join("   ·   "), R - L);
+      lineas.forEach((t, i) => doc.text(t, L, y + 13 + i * 12));
+      y += 13 + lineas.length * 12 + 8;
+    } else {
+      const cols = 3;
+      const colW = (R - L) / cols;
+      doc.setFontSize(8.5);
+      for (let i = 0; i < etiquetas.length; i += cols) {
+        const grupo = etiquetas.slice(i, i + cols).map((t) => doc.splitTextToSize(t, colW - 8));
+        const filaY = y + 13;
+        const alto = Math.max(...grupo.map((c) => c.length)) * 11;
+        grupo.forEach((lineas, j) => lineas.forEach((t, k) => doc.text(t, L + j * colW, filaY + k * 11)));
+        y = filaY + alto + 4;
+      }
+      doc.setFontSize(9);
+      y += 6;
+    }
+  } else {
+    y = y0 + 140;
+  }
   doc.setFont("helvetica", "bold");
   doc.text("Concepto", L, y);
   doc.text("Monto", R, y, { align: "right" });
