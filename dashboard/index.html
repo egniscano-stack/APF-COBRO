@@ -52,6 +52,7 @@
       <button class="tab" data-tab="seguro">Reporte de seguro</button>
       <button class="tab" data-tab="historial">Historial</button>
       <button class="tab" data-tab="informe">Informe general</button>
+      <button class="tab" id="tab-btn-padres" data-tab="padres">Padres</button>
       <button class="tab" id="tab-btn-cajeros" data-tab="cajeros">Cajeros</button>
       <button class="tab hidden" id="tab-btn-precios" data-tab="precios">Precios y rubros</button>
       <button class="tab hidden" id="tab-btn-asoc" data-tab="asociaciones">Asociaciones</button>
@@ -218,6 +219,28 @@
       </div>
     </section>
 
+    <section id="tab-padres" class="tabpanel hidden">
+      <div class="card">
+        <h2>Padres que realizaron el pago</h2>
+        <p class="muted">Por defecto muestra quienes pagaron la cuota de la asociación. Puedes elegir otro rubro o un rango de fechas.</p>
+        <div class="filters">
+          <label>Rubro <select id="pad-rubro"></select></label>
+          <label>Desde <input type="date" id="pad-desde"></label>
+          <label>Hasta <input type="date" id="pad-hasta"></label>
+          <button id="pad-buscar" class="btn ghost">Buscar</button>
+          <button id="pad-pdf" class="btn primary">Descargar listado en PDF</button>
+        </div>
+        <p id="pad-count" class="muted"></p>
+        <p id="pad-msg" class="msg"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nombres</th><th>Apellidos</th><th>Cédula</th></tr></thead>
+            <tbody id="pad-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-informe" class="tabpanel hidden">
       <div class="card">
         <h2>Informe general de recaudación</h2>
@@ -281,6 +304,6 @@
   </main>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=16"></script>
 </body>
 </html>

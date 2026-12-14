@@ -662,6 +662,7 @@ async function cargarPrecios() {
   if (error) throw error;
   state.precios = data.map((p) => ({ ...p, monto: Number(p.monto) }));
   renderPrecios();
+  if (typeof llenarRubrosPadres === "function") llenarRubrosPadres();
   // Arqueo y desglose usan la lista de rubros: se actualizan al cambiarla.
   renderArqueo();
   renderDesglose();
@@ -841,7 +842,9 @@ function mostrarLogin(msg = "") {
 
 async function entrar(user) {
   const { data, error } = await state.sb.from("usuarios").select("rol,activo,asociacion_id").eq("id", user.id).maybeSingle();
-  if (error || !data || !["admin", "superadmin"].includes(data.rol) || !data.activo) {
+  // Un fallo de conexión no es un rechazo: se conserva la sesión y se pide reintentar.
+  if (error) return mostrarLogin("No se pudo verificar la cuenta por un problema de conexión. Recarga la página; tu sesión sigue guardada.");
+  if (!data || !["admin", "superadmin"].includes(data.rol) || !data.activo) {
     await state.sb.auth.signOut();
     return mostrarLogin("Esta cuenta no tiene permisos de administrador.");
   }
@@ -870,6 +873,7 @@ async function entrar(user) {
   show("#mi-asoc-card", true);
   await cargarAsociacion();
   await cargarPrecios();
+  llenarRubrosPadres();
   await cargarReal();
   await cargarUsuarios();
   renderAll();
@@ -1030,6 +1034,110 @@ if (DEMO) {
     mostrarLogin("No se pudo conectar con Supabase: " + (err?.message || err) + ". Revisa dashboard/config.js.");
   });
 }
+
+// ---------- listado de padres que pagaron un rubro ----------
+// Padres = acudientes. Se cuentan los cobros no anulados del rubro elegido dentro del rango de fechas.
+state.padres = [];
+
+function llenarRubrosPadres() {
+  const nombres = [...new Set(state.precios.map((p) => p.rubro_nombre))];
+  const actual = $("#pad-rubro").value;
+  $("#pad-rubro").innerHTML = nombres.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  $("#pad-rubro").value = actual && nombres.includes(actual) ? actual : (nombres.includes("Asociación") ? "Asociación" : nombres[0] || "");
+}
+
+async function buscarPadres() {
+  if (DEMO) return setMsg("#pad-msg", "Disponible cuando el dashboard esté conectado a Supabase.", true);
+  const rubro = $("#pad-rubro").value;
+  if (!rubro) return setMsg("#pad-msg", "Configura primero un rubro en Precios y rubros.", true);
+  const desde = $("#pad-desde").value;
+  const hasta = $("#pad-hasta").value;
+  setMsg("#pad-msg", "Buscando…");
+  try {
+    // Trae todas las páginas (la API devuelve de 1000 en 1000).
+    const filas = [];
+    for (let inicio = 0; ; inicio += 1000) {
+      let q = state.sb.from("detalles_transaccion")
+        .select("monto,transacciones!inner(fecha_hora,anulada,acudientes(id,cedula,nombres,apellidos))")
+        .eq("rubro_nombre", rubro)
+        .eq("transacciones.anulada", false)
+        .range(inicio, inicio + 999);
+      if (desde) q = q.gte("transacciones.fecha_hora", `${desde}T00:00:00`);
+      if (hasta) q = q.lte("transacciones.fecha_hora", `${hasta}T23:59:59`);
+      const { data, error } = await q;
+      if (error) throw error;
+      filas.push(...data);
+      if (data.length < 1000) break;
+    }
+
+    const porPadre = new Map();
+    for (const f of filas) {
+      const a = f.transacciones?.acudientes;
+      if (!a || porPadre.has(a.id)) continue;
+      porPadre.set(a.id, { cedula: a.cedula, nombres: a.nombres, apellidos: a.apellidos });
+    }
+    state.padres = [...porPadre.values()].sort((x, y) =>
+      x.apellidos.localeCompare(y.apellidos) || x.nombres.localeCompare(y.nombres));
+    renderPadres();
+    setMsg("#pad-msg", "");
+  } catch (err) {
+    setMsg("#pad-msg", "No se pudo buscar: " + (err.message || err), true);
+  }
+}
+
+function renderPadres() {
+  $("#pad-tabla").innerHTML = state.padres.map((p) => `
+    <tr>
+      <td>${esc(p.nombres)}</td>
+      <td>${esc(p.apellidos)}</td>
+      <td>${esc(p.cedula)}</td>
+    </tr>`).join("") || `<tr><td colspan="3" class="muted">No hay padres con pagos de este rubro en el período.</td></tr>`;
+  $("#pad-count").textContent = `${state.padres.length} padres`;
+}
+
+async function descargarPadresPdf() {
+  if (!state.padres.length) await buscarPadres();
+  if (!state.padres.length) return setMsg("#pad-msg", "No hay padres para incluir en el listado.", true);
+  const { jsPDF } = window.jspdf;
+  const a = state.asociacion || {};
+  const rubro = $("#pad-rubro").value;
+  const desde = $("#pad-desde").value;
+  const hasta = $("#pad-hasta").value;
+  const periodo = desde || hasta ? `Período: ${desde || "inicio"} al ${hasta || "hoy"}` : "Todas las fechas";
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+
+  try {
+    const logo = await _cargarLogo(a.logo_url || LOGO_DEFECTO);
+    doc.addImage(logo, "PNG", 40, 30, 70, 70);
+  } catch (err) { console.warn("logo no disponible", err); }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(47, 93, 58);
+  doc.text((a.nombre || NOMBRE_DEFECTO).toUpperCase(), 124, 52, { maxWidth: 440 });
+  doc.setFontSize(11);
+  doc.text(`Listado de padres que pagaron: ${rubro}`, 124, 72);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90);
+  doc.text(`${periodo} · Generado ${new Date().toLocaleString("es-PA")} · Cobros anulados excluidos`, 124, 88);
+
+  doc.autoTable({
+    startY: 120,
+    head: [["#", "Nombres", "Apellidos", "Cédula"]],
+    body: state.padres.map((p, i) => [String(i + 1), p.nombres, p.apellidos, p.cedula]),
+    foot: [[{ content: `Total: ${state.padres.length} padres`, colSpan: 4, styles: { halign: "left" } }]],
+    headStyles: { fillColor: [47, 93, 58] },
+    footStyles: { fillColor: [240, 236, 220], textColor: [47, 93, 58], fontStyle: "bold" },
+    styles: { fontSize: 10 },
+    columnStyles: { 0: { halign: "right", cellWidth: 30 } },
+  });
+
+  doc.save(`padres-${rubro.replace(/\s+/g, "-").toLowerCase()}-${todayStr()}.pdf`);
+}
+
+$("#pad-buscar").addEventListener("click", buscarPadres);
+$("#pad-pdf").addEventListener("click", () => descargarPadresPdf().catch((err) => setMsg("#pad-msg", "No se pudo generar el PDF: " + err.message, true)));
 
 // ---------- eventos: búsquedas, historial, informe y firmas ----------
 $("#seg-buscar").addEventListener("input", renderSeguro);

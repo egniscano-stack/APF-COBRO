@@ -250,7 +250,8 @@ function mostrarApp() {
 
 async function validarPerfil(user) {
   const { data, error } = await S.sb.from("usuarios").select("nombre,rol,activo,asociacion_id,firma_url").eq("id", user.id).maybeSingle();
-  if (error || !data || !data.activo || !["cajero", "admin"].includes(data.rol)) return null;
+  if (error) throw error; // fallo de conexión: no es un rechazo de la cuenta
+  if (!data || !data.activo || !["cajero", "admin"].includes(data.rol)) return null;
   save(K.perfil, data);
   return data;
 }
@@ -264,7 +265,13 @@ async function onLogin(e) {
   });
   if (error) return mostrarLogin(`No se pudo iniciar sesión: ${error.message}`);
   const { data: { user } } = await S.sb.auth.getUser();
-  const perfil = await validarPerfil(user);
+  let perfil;
+  try {
+    perfil = await validarPerfil(user);
+  } catch (err) {
+    console.warn(err);
+    return mostrarLogin("No se pudo verificar la cuenta por un problema de conexión. Intenta de nuevo.");
+  }
   if (!perfil) {
     await S.sb.auth.signOut();
     return mostrarLogin("Esta cuenta no tiene acceso de cajero.");
@@ -1096,7 +1103,15 @@ async function iniciar() {
 
   S.user = data.session.user;
   if (navigator.onLine) {
-    const perfil = await validarPerfil(S.user);
+    let perfil;
+    try {
+      perfil = await validarPerfil(S.user);
+    } catch (err) {
+      // Sin conexión estable: se usa el perfil guardado y la sesión se conserva.
+      console.warn(err);
+      perfil = load(K.perfil, null);
+      if (!perfil) return mostrarLogin("No se pudo verificar la cuenta. Revisa la conexión e intenta de nuevo.");
+    }
     if (!perfil) {
       await S.sb.auth.signOut();
       return mostrarLogin("Esta cuenta no tiene acceso de cajero.");
