@@ -166,7 +166,11 @@ async function cargarReal() {
 
   state.feed = tx.data.map(mapTransaccion);
   state.arqueo = ar.data.map((r) => ({ ...r, total_rubro: Number(r.total_rubro), cantidad: Number(r.cantidad) }));
-  state.seguro = se.data.map((r) => ({ ...r, monto: Number(r.monto) }));
+  // Orden alfabético en español: por nombre y, si empatan, por apellido.
+  const ordenEs = new Intl.Collator("es", { sensitivity: "base" });
+  state.seguro = se.data
+    .map((r) => ({ ...r, monto: Number(r.monto) }))
+    .sort((x, y) => ordenEs.compare(x.nombres, y.nombres) || ordenEs.compare(x.apellidos, y.apellidos));
 }
 
 // ---------- render ----------
@@ -243,6 +247,8 @@ function reciboDeTransaccion(t) {
     cedulaAcudiente: t.cedula,
     asociacion: state.asociacion ? { nombre: state.asociacion.nombre, logo_url: state.asociacion.logo_url } : null,
     lineas: t.detalles.map((d) => ({
+      rubro_nombre: d.rubro_nombre,
+      persona: d.estudiante || null,
       etiqueta: d.estudiante ? `${d.rubro_nombre} – ${d.estudiante}` : d.rubro_nombre,
       monto: d.monto,
     })),
@@ -673,7 +679,6 @@ async function cargarPrecios() {
   if (error) throw error;
   state.precios = data.map((p) => ({ ...p, monto: Number(p.monto) }));
   renderPrecios();
-  if (typeof llenarRubrosPadres === "function") llenarRubrosPadres();
   // Arqueo y desglose usan la lista de rubros: se actualizan al cambiarla.
   renderArqueo();
   renderDesglose();
@@ -884,7 +889,6 @@ async function entrar(user) {
   show("#mi-asoc-card", true);
   await cargarAsociacion();
   await cargarPrecios();
-  llenarRubrosPadres();
   await cargarReal();
   await cargarUsuarios();
   renderAll();
@@ -1046,64 +1050,64 @@ if (DEMO) {
   });
 }
 
-// ---------- listado de padres que pagaron un rubro ----------
-// Padres = acudientes. Se cuentan los cobros no anulados del rubro elegido dentro del rango de fechas.
+// ---------- listado de padres que pagaron la cuota de la asociación ----------
+// Padres = acudientes con al menos un cobro (no anulado) del rubro "Asociación".
+const RUBRO_CUOTA = "Asociación";
 state.padres = [];
-
-function llenarRubrosPadres() {
-  const nombres = [...new Set(state.precios.map((p) => p.rubro_nombre))];
-  const actual = $("#pad-rubro").value;
-  $("#pad-rubro").innerHTML = nombres.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-  $("#pad-rubro").value = actual && nombres.includes(actual) ? actual : (nombres.includes("Asociación") ? "Asociación" : nombres[0] || "");
-}
 
 async function buscarPadres() {
   if (DEMO) return setMsg("#pad-msg", "Disponible cuando el dashboard esté conectado a Supabase.", true);
-  const rubro = $("#pad-rubro").value;
-  if (!rubro) return setMsg("#pad-msg", "Configura primero un rubro en Precios y rubros.", true);
-  const desde = $("#pad-desde").value;
-  const hasta = $("#pad-hasta").value;
-  setMsg("#pad-msg", "Buscando…");
+  setMsg("#pad-msg", "Cargando…");
   try {
-    // Trae todas las páginas (la API devuelve de 1000 en 1000).
     const filas = [];
     for (let inicio = 0; ; inicio += 1000) {
-      let q = state.sb.from("detalles_transaccion")
-        .select("monto,transacciones!inner(fecha_hora,anulada,acudientes(id,cedula,nombres,apellidos))")
-        .eq("rubro_nombre", rubro)
+      const { data, error } = await state.sb.from("detalles_transaccion")
+        .select("transacciones!inner(anulada,acudientes(id,cedula,nombres,apellidos))")
+        .eq("rubro_nombre", RUBRO_CUOTA)
         .eq("transacciones.anulada", false)
         .range(inicio, inicio + 999);
-      if (desde) q = q.gte("transacciones.fecha_hora", `${desde}T00:00:00`);
-      if (hasta) q = q.lte("transacciones.fecha_hora", `${hasta}T23:59:59`);
-      const { data, error } = await q;
       if (error) throw error;
       filas.push(...data);
       if (data.length < 1000) break;
     }
-
     const porPadre = new Map();
     for (const f of filas) {
       const a = f.transacciones?.acudientes;
-      if (!a || porPadre.has(a.id)) continue;
-      porPadre.set(a.id, { cedula: a.cedula, nombres: a.nombres, apellidos: a.apellidos });
+      if (a && !porPadre.has(a.id)) porPadre.set(a.id, { cedula: a.cedula, nombres: a.nombres, apellidos: a.apellidos });
     }
+    // Orden alfabético en español: por nombre y, si empatan, por apellido.
+    const collator = new Intl.Collator("es", { sensitivity: "base" });
     state.padres = [...porPadre.values()].sort((x, y) =>
-      x.apellidos.localeCompare(y.apellidos) || x.nombres.localeCompare(y.nombres));
+      collator.compare(x.nombres, y.nombres) || collator.compare(x.apellidos, y.apellidos));
     renderPadres();
     setMsg("#pad-msg", "");
   } catch (err) {
-    setMsg("#pad-msg", "No se pudo buscar: " + (err.message || err), true);
+    setMsg("#pad-msg", "No se pudo cargar: " + (err.message || err), true);
   }
 }
 
+// Filtra por nombre o cédula (todas las palabras deben coincidir).
+function padresFiltrados() {
+  const termino = ($("#pad-buscar-txt").value || "").trim().toLowerCase();
+  if (!termino) return state.padres;
+  const palabras = termino.split(/\s+/);
+  return state.padres.filter((p) => {
+    const texto = `${p.nombres} ${p.apellidos} ${p.cedula ?? ""}`.toLowerCase();
+    return palabras.every((w) => texto.includes(w));
+  });
+}
+
 function renderPadres() {
-  $("#pad-tabla").innerHTML = state.padres.map((p) => `
+  const lista = padresFiltrados();
+  $("#pad-tabla").innerHTML = lista.map((p) => `
     <tr>
       <td>${esc(p.nombres)}</td>
       <td>${esc(p.apellidos)}</td>
       <td>${esc(p.cedula)}</td>
-    </tr>`).join("") || `<tr><td colspan="3" class="muted">No hay padres con pagos de este rubro en el período.</td></tr>`;
-  $("#pad-count").textContent = `${state.padres.length} padres`;
+    </tr>`).join("") || `<tr><td colspan="3" class="muted">${state.padres.length ? "Ningún padre coincide con la búsqueda." : "Aún no hay padres con pago de la cuota."}</td></tr>`;
+  $("#pad-count").textContent = lista.length === state.padres.length
+    ? `${state.padres.length} padres`
+    : `${lista.length} de ${state.padres.length} padres`;
 }
 
 async function descargarPadresPdf() {
@@ -1111,10 +1115,6 @@ async function descargarPadresPdf() {
   if (!state.padres.length) return setMsg("#pad-msg", "No hay padres para incluir en el listado.", true);
   const { jsPDF } = window.jspdf;
   const a = state.asociacion || {};
-  const rubro = $("#pad-rubro").value;
-  const desde = $("#pad-desde").value;
-  const hasta = $("#pad-hasta").value;
-  const periodo = desde || hasta ? `Período: ${desde || "inicio"} al ${hasta || "hoy"}` : "Todas las fechas";
   const doc = new jsPDF({ unit: "pt", format: "letter" });
 
   try {
@@ -1127,11 +1127,11 @@ async function descargarPadresPdf() {
   doc.setTextColor(47, 93, 58);
   doc.text((a.nombre || NOMBRE_DEFECTO).toUpperCase(), 124, 52, { maxWidth: 440 });
   doc.setFontSize(11);
-  doc.text(`Listado de padres que pagaron: ${rubro}`, 124, 72);
+  doc.text("Listado de padres que realizaron el pago de la asociación", 124, 72);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(90);
-  doc.text(`${periodo} · Generado ${new Date().toLocaleString("es-PA")} · Cobros anulados excluidos`, 124, 88);
+  doc.text(`Generado ${new Date().toLocaleString("es-PA")} · Cobros anulados excluidos`, 124, 88);
 
   doc.autoTable({
     startY: 120,
@@ -1144,11 +1144,12 @@ async function descargarPadresPdf() {
     columnStyles: { 0: { halign: "right", cellWidth: 30 } },
   });
 
-  doc.save(`padres-${rubro.replace(/\s+/g, "-").toLowerCase()}-${todayStr()}.pdf`);
+  doc.save(`padres-cuota-asociacion-${todayStr()}.pdf`);
 }
 
-$("#pad-buscar").addEventListener("click", buscarPadres);
+$("#pad-buscar-txt").addEventListener("input", renderPadres);
 $("#pad-pdf").addEventListener("click", () => descargarPadresPdf().catch((err) => setMsg("#pad-msg", "No se pudo generar el PDF: " + err.message, true)));
+document.querySelector('[data-tab="padres"]')?.addEventListener("click", buscarPadres);
 
 // ---------- eventos: búsquedas, historial, informe y firmas ----------
 $("#seg-buscar").addEventListener("input", renderSeguro);

@@ -77,10 +77,29 @@ function _dibujarMitad(doc, r, logo, y0, copia, firma) {
   doc.line(L, y + 5, R, y + 5);
   y += 19;
   doc.setFont("helvetica", "normal");
+  // Rubros por estudiante (ej. seguro): en una línea horizontal con los nombres y, al final, el monto bruto total.
+  const grupos = [];
+  const porRubro = new Map();
   for (const l of r.lineas) {
-    doc.text(l.etiqueta, L, y, { maxWidth: 420 });
-    doc.text("$" + Number(l.monto).toFixed(2), R, y, { align: "right" });
-    y += 15;
+    if (l.persona) {
+      if (!porRubro.has(l.rubro_nombre)) {
+        const g = { nombre: l.rubro_nombre, personas: [], monto: 0 };
+        porRubro.set(l.rubro_nombre, g);
+        grupos.push(g);
+      }
+      const g = porRubro.get(l.rubro_nombre);
+      g.personas.push(l.persona);
+      g.monto += Number(l.monto);
+    } else {
+      grupos.push({ nombre: l.etiqueta, personas: [], monto: Number(l.monto) });
+    }
+  }
+  for (const g of grupos) {
+    const texto = g.personas.length ? `${g.nombre}: ${g.personas.join("  ·  ")}` : g.nombre;
+    const lineas = doc.splitTextToSize(texto, 420);
+    lineas.forEach((t, i) => doc.text(t, L, y + i * 13));
+    doc.text(("$" + Number(g.monto).toFixed(2)), R, y + (lineas.length - 1) * 13, { align: "right" });
+    y += lineas.length * 13 + 2;
   }
   doc.line(L, y, R, y);
   y += 17;
