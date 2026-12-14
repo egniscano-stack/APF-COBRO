@@ -53,6 +53,7 @@
       <button class="tab" data-tab="historial">Historial</button>
       <button class="tab" data-tab="informe">Informe general</button>
       <button class="tab" id="tab-btn-padres" data-tab="padres">Padres</button>
+      <button class="tab" id="tab-btn-buscar" data-tab="buscar">Buscar</button>
       <button class="tab" id="tab-btn-cajeros" data-tab="cajeros">Cajeros</button>
       <button class="tab hidden" id="tab-btn-precios" data-tab="precios">Precios y rubros</button>
       <button class="tab hidden" id="tab-btn-asoc" data-tab="asociaciones">Asociaciones</button>
@@ -163,6 +164,12 @@
         <form id="cajero-form" class="filters">
           <label>Nombre <input id="caj-nombre" required></label>
           <label>Correo <input id="caj-email" type="email" required></label>
+          <label>Tipo de usuario
+            <select id="caj-rol">
+              <option value="cajero">Cajero (cobra)</option>
+              <option value="consulta">Consulta (solo ver reportes y buscar)</option>
+            </select>
+          </label>
           <label>Contraseña temporal <input id="caj-pass" type="password" minlength="8" required></label>
           <button class="btn primary" type="submit">Crear cajero</button>
         </form>
@@ -219,6 +226,24 @@
       </div>
     </section>
 
+    <section id="tab-buscar" class="tabpanel hidden">
+      <div class="card">
+        <h2>Buscar estudiante o padre</h2>
+        <p class="muted">Escribe un nombre, apellido o cédula. Muestra estudiantes y padres de la asociación.</p>
+        <div class="filters">
+          <label>Buscar <input id="bus-txt" placeholder="Ej.: Ashly, Moreno o 8-772-2232" style="min-width:340px"></label>
+        </div>
+        <p id="bus-count" class="muted"></p>
+        <p id="bus-msg" class="msg"></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tipo</th><th>Nombres</th><th>Apellidos</th><th>Cédula</th><th>Grado</th><th>Padre / acudiente</th><th>Estudiantes</th></tr></thead>
+            <tbody id="bus-tabla"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-padres" class="tabpanel hidden">
       <div class="card">
         <h2>Padres que realizaron el pago de la asociación</h2>
@@ -245,6 +270,7 @@
         <div class="filters">
           <button id="inf-pdf" class="btn primary">Descargar informe en PDF</button>
         </div>
+        <div class="solo-admin">
         <h2>Código QR para los padres de familia</h2>
         <p class="muted">Los padres escanean el código y ven este informe en su celular, actualizado en tiempo real. Solo muestra totales por rubro, sin nombres.</p>
         <div class="filters" style="align-items:center">
@@ -258,13 +284,18 @@
             <button id="qr-regen" class="btn ghost">Cambiar enlace (invalida el QR anterior)</button>
           </div>
         </div>
+        </div>
         <p id="inf-msg" class="msg"></p>
-        <div class="table-wrap">
+        <div class="solo-admin table-wrap">
           <table>
             <thead><tr><th>Rubro</th><th class="num">Cobros</th><th class="num">Monto bruto</th></tr></thead>
             <tbody id="inf-tabla"></tbody>
             <tfoot><tr><th>Total recaudado</th><th class="num" id="inf-cantidad"></th><th class="num" id="inf-total">$0.00</th></tr></tfoot>
           </table>
+        </div>
+        <div id="inf-vista" class="hidden" style="margin-top:12px">
+          <h2>Vista previa del informe</h2>
+          <iframe id="inf-preview" style="width:100%;height:70vh;border:1px solid #e2e0d8;border-radius:8px"></iframe>
         </div>
       </div>
     </section>
@@ -301,6 +332,6 @@
   </main>
 
   <script src="config.js"></script>
-  <script type="module" src="app.js?v=22"></script>
+  <script type="module" src="app.js?v=25"></script>
 </body>
 </html>

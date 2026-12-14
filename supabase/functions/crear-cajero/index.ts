@@ -1,6 +1,6 @@
 // Edge Function: crea un usuario (Auth + fila en usuarios) dentro de una asociación.
 //  - superadmin: crea administradores o cajeros de cualquier asociación (asociacion_id obligatorio).
-//  - admin: crea solo cajeros de su propia asociación.
+//  - admin: crea cajeros o usuarios de consulta de su propia asociación.
 // La clave service_role la inyecta Supabase; nunca llega al navegador.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -49,15 +49,20 @@ Deno.serve(async (req) => {
     if (clave.length < 8) return json({ error: "La contraseña debe tener al menos 8 caracteres." }, 400);
 
     // 4. Rol y asociación según quien llama.
+    //  - superadmin: admin, cajero o consulta (de cualquier asociación).
+    //  - admin: cajero o consulta (solo de su asociación).
+    const pedido = String(body.rol ?? "cajero");
     let rol = "cajero";
     let asociacion: string | null = perfil.asociacion_id;
     if (perfil.rol === "superadmin") {
       if (!body.asociacion_id) return json({ error: "Elige la asociación." }, 400);
+      if (!["admin", "cajero", "consulta"].includes(pedido)) return json({ error: "Rol no válido." }, 400);
       asociacion = String(body.asociacion_id);
-      rol = body.rol === "admin" ? "admin" : "cajero";
+      rol = pedido;
     } else {
-      if (body.rol === "admin") return json({ error: "Solo el superadministrador crea administradores." }, 403);
-      rol = "cajero";
+      if (pedido === "admin") return json({ error: "Solo el superadministrador crea administradores." }, 403);
+      if (!["cajero", "consulta"].includes(pedido)) return json({ error: "Rol no válido." }, 400);
+      rol = pedido;
     }
 
     // 5. Cuenta de Auth (correo ya confirmado).

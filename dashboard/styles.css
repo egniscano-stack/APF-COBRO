@@ -79,3 +79,6 @@ tr.flash { animation: flash 1.6s ease-out; }
 tr.anulada td { color: #9a9a9a; text-decoration: line-through; }
 tr.anulada .badge-anulada, tr.anulada button { text-decoration: none; }
 .badge-anulada { display: inline-block; background: #fbe3e3; color: #8a1c1c; border-radius: 6px; padding: 2px 8px; font-size: .75rem; font-weight: 700; margin-right: 6px; text-decoration: none; }
+
+/* Cuenta de consulta: ocultar lo que es solo del administrador */
+body.modo-consulta .solo-admin { display: none !important; }

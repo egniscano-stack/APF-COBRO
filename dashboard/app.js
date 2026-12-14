@@ -510,7 +510,7 @@ async function regenerarEnlace() {
 }
 
 // PDF del informe general (solo dashboard del administrador): logo, datos y firmas del presidente y tesorero.
-async function descargarInformePdf() {
+async function construirInformePdf() {
   const { jsPDF } = window.jspdf;
   const a = state.asociacion || {};
   const doc = new jsPDF({ unit: "pt", format: "letter" });
@@ -566,7 +566,24 @@ async function descargarInformePdf() {
   await firmar(a.presidente_firma_url, a.presidente_nombre, "Presidente(a) de la Asociación", 60);
   await firmar(a.tesorero_firma_url, a.tesorero_nombre, "Tesorero(a) de la Asociación", 340);
 
+  return doc;
+}
+
+async function descargarInformePdf() {
+  const doc = await construirInformePdf();
   doc.save(`informe-general-${todayStr()}.pdf`);
+}
+
+// Cuenta de consulta: solo vista previa del PDF (sin tabla ni QR).
+async function mostrarVistaPreviaInforme() {
+  try {
+    const doc = await construirInformePdf();
+    $("#inf-preview").src = doc.output("bloburl");
+    show("#inf-vista", true);
+  } catch (err) {
+    console.error(err);
+    setMsg("#inf-msg", "No se pudo generar la vista previa: " + err.message, true);
+  }
 }
 
 // PDF del arqueo de caja (solo dashboard del administrador): fecha y cajero del filtro actual, con la firma del cajero.
@@ -860,7 +877,7 @@ async function entrar(user) {
   const { data, error } = await state.sb.from("usuarios").select("rol,activo,asociacion_id").eq("id", user.id).maybeSingle();
   // Un fallo de conexión no es un rechazo: se conserva la sesión y se pide reintentar.
   if (error) return mostrarLogin("No se pudo verificar la cuenta por un problema de conexión. Recarga la página; tu sesión sigue guardada.");
-  if (!data || !["admin", "superadmin"].includes(data.rol) || !data.activo) {
+  if (!data || !["admin", "superadmin", "consulta"].includes(data.rol) || !data.activo) {
     await state.sb.auth.signOut();
     return mostrarLogin("Esta cuenta no tiene permisos de administrador.");
   }
@@ -870,6 +887,23 @@ async function entrar(user) {
   state.userId = user.id;
   state.esSuperadmin = data.rol === "superadmin";
   state.asociacionId = data.asociacion_id;
+
+  if (data.rol === "consulta") {
+    // Consulta (administración del plantel): solo lectura de seguro, informe, padres y búsqueda.
+    const visibles = ["seguro", "informe", "padres", "buscar"];
+    document.querySelectorAll("#app .tab").forEach((b) => b.classList.toggle("hidden", !visibles.includes(b.dataset.tab)));
+    document.querySelectorAll("#app .tabpanel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-seguro"));
+    document.querySelectorAll("#app .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "seguro"));
+    show(".stats", false);
+    show("#live-status", false);
+    document.body.classList.add("modo-consulta");
+    await cargarAsociacion();
+    await cargarPrecios();
+    await cargarReal();
+    renderAll();
+    await mostrarVistaPreviaInforme();
+    return;
+  }
 
   if (state.esSuperadmin) {
     // Superadministrador: solo gestiona asociaciones y sus administradores.
@@ -947,7 +981,8 @@ function renderCajeros() {
   tb.innerHTML = state.usuarios.map((u) => {
     const accion = u.id === state.userId
       ? `<span class="muted">Tú</span>`
-      : `<button class="btn ghost" data-toggle="${esc(u.id)}" data-activo="${u.activo}">${u.activo ? "Desactivar" : "Activar"}</button>`;
+      : `<button class="btn ghost" data-toggle="${esc(u.id)}" data-activo="${u.activo}">${u.activo ? "Desactivar" : "Activar"}</button>
+         <button class="btn ghost" data-borrar="${esc(u.id)}" data-nombre="${esc(u.nombre)}" style="color:#8a1c1c">Borrar</button>`;
     const firma = u.rol !== "cajero"
       ? `<span class="muted">—</span>`
       : `${u.firma_url ? `<img src="${esc(u.firma_url)}" alt="Firma" style="height:36px;vertical-align:middle;margin-right:6px">` : `<span class="muted">Sin firma</span>`}
@@ -972,6 +1007,7 @@ async function crearCajero(e) {
       nombre: $("#caj-nombre").value,
       email: $("#caj-email").value,
       password: $("#caj-pass").value,
+      rol: $("#caj-rol").value,
     },
   });
   if (error) {
@@ -1191,4 +1227,78 @@ async function subirFirma(idCajero) {
 $("#caj-tabla").addEventListener("click", (e) => {
   const b = e.target.closest("[data-firma-de]");
   if (b) subirFirma(b.dataset.firmaDe);
+  const d = e.target.closest("[data-borrar]");
+  if (d) borrarUsuario(d.dataset.borrar, d.dataset.nombre);
+});
+
+// Borra la cuenta por completo (acceso, perfil y firma). Si tiene cobros, la función lo rechaza.
+async function borrarUsuario(id, nombre) {
+  if (!confirm(`¿Borrar por completo a ${nombre}?\nSe elimina su acceso y no podrá volver a entrar. Esta acción no se puede deshacer.`)) return;
+  const { error } = await state.sb.functions.invoke("borrar-usuario", { body: { id } });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { /* sin detalle */ }
+    return setCajMsg("No se pudo borrar: " + msg, true);
+  }
+  setCajMsg(`${nombre} fue borrado.`);
+  await cargarUsuarios();
+  renderCajeros();
+}
+
+// ---------- buscar estudiantes y padres (solo lectura) ----------
+let _tempBusqueda = null;
+async function buscarPersonas() {
+  if (DEMO) return setMsg("#bus-msg", "Disponible cuando el dashboard esté conectado a Supabase.", true);
+  const termino = ($("#bus-txt").value || "").trim();
+  if (!termino) {
+    $("#bus-tabla").innerHTML = "";
+    $("#bus-count").textContent = "";
+    return setMsg("#bus-msg", "");
+  }
+  const palabras = termino.replace(/[,()*%]/g, " ").split(/\s+/).filter(Boolean);
+  try {
+    let qe = state.sb.from("estudiantes")
+      .select("nombres,apellidos,cedula,grado,acudientes(nombres,apellidos,cedula)");
+    let qa = state.sb.from("acudientes")
+      .select("nombres,apellidos,cedula,estudiantes(nombres,apellidos,grado)");
+    for (const w of palabras) {
+      qe = qe.or(`nombres.ilike.*${w}*,apellidos.ilike.*${w}*,cedula.ilike.*${w}*`);
+      qa = qa.or(`nombres.ilike.*${w}*,apellidos.ilike.*${w}*,cedula.ilike.*${w}*`);
+    }
+    const [e, a] = await Promise.all([qe.order("nombres").limit(100), qa.order("nombres").limit(100)]);
+    if (e.error) throw e.error;
+    if (a.error) throw a.error;
+
+    const filas = [
+      ...e.data.map((x) => ({
+        tipo: "Estudiante", nombres: x.nombres, apellidos: x.apellidos, cedula: x.cedula ?? "—", grado: x.grado,
+        padre: x.acudientes ? `${x.acudientes.nombres} ${x.acudientes.apellidos} (${x.acudientes.cedula})` : "—",
+        hijos: "",
+      })),
+      ...a.data.map((x) => ({
+        tipo: "Padre / acudiente", nombres: x.nombres, apellidos: x.apellidos, cedula: x.cedula, grado: "",
+        padre: "",
+        hijos: (x.estudiantes || []).map((h) => `${h.nombres} ${h.apellidos} (${h.grado})`).join(" · "),
+      })),
+    ];
+    $("#bus-tabla").innerHTML = filas.map((f) => `
+      <tr>
+        <td>${esc(f.tipo)}</td>
+        <td>${esc(f.nombres)}</td>
+        <td>${esc(f.apellidos)}</td>
+        <td>${esc(f.cedula)}</td>
+        <td>${esc(f.grado)}</td>
+        <td>${esc(f.padre)}</td>
+        <td>${esc(f.hijos)}</td>
+      </tr>`).join("") || `<tr><td colspan="7" class="muted">No se encontraron resultados.</td></tr>`;
+    $("#bus-count").textContent = `${filas.length} resultados`;
+    setMsg("#bus-msg", "");
+  } catch (err) {
+    setMsg("#bus-msg", "No se pudo buscar: " + (err.message || err), true);
+  }
+}
+
+$("#bus-txt").addEventListener("input", () => {
+  clearTimeout(_tempBusqueda);
+  _tempBusqueda = setTimeout(buscarPersonas, 350);
 });
