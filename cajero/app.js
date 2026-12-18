@@ -399,6 +399,24 @@ function setEstMsg(t, err = false) {
   p.style.color = err ? "#a33" : "#1d6b32";
 }
 
+// Estudiante ya registrado en la asociación con otro acudiente: se ofrece moverlo a este.
+async function ofrecerMoverEstudiante(est) {
+  if (est.acudiente_id === S.acudiente.id) return setEstMsg("Este estudiante ya está registrado con este acudiente.", true);
+  if (S.cola.some((o) => o.data?.id === est.id)) return setEstMsg("Sincroniza primero: este estudiante aún no llega a la base.", true);
+  if (!navigator.onLine) return setEstMsg("Para mover un estudiante necesitas conexión.", true);
+  const nombre = `${est.nombres} ${est.apellidos}`;
+  if (!confirm(`${nombre} (${est.cedula}) ya está registrado con otro acudiente.\n¿Moverlo a ${S.acudiente.nombres} ${S.acudiente.apellidos}?\nSolo se mueve si no tiene cobros válidos.`)) return;
+  const { error } = await S.sb.rpc("reasignar_estudiante", { p_estudiante: est.id, p_acudiente: S.acudiente.id });
+  if (error) return setEstMsg("No se pudo mover: " + error.message, true);
+  est.acudiente_id = S.acudiente.id;
+  guardarCatalogo();
+  show("#est-form", false);
+  renderEstudiantes();
+  aviso(`${nombre} quedó registrado con este acudiente.`);
+  await refrescarCatalogo();
+  renderEstudiantes();
+}
+
 function guardarEstudiante() {
   const d = {
     cedula: $("#est-cedula").value.trim() || null,
@@ -408,7 +426,8 @@ function guardarEstudiante() {
     grado: $("#est-grado").value,
   };
   if (!d.nombres || !d.apellidos) return setEstMsg("Nombres y apellidos son obligatorios.", true);
-  if (d.cedula && S.cat.estudiantes.some((e) => e.cedula === d.cedula)) return setEstMsg("Ese estudiante ya está registrado.", true);
+  const existente = d.cedula ? S.cat.estudiantes.find((e) => e.cedula === d.cedula) : null;
+  if (existente) return ofrecerMoverEstudiante(existente);
   const e = { id: uuid(), ...d, acudiente_id: S.acudiente.id };
   S.cat.estudiantes.push(e);
   guardarCatalogo();
